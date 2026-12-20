@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -164,11 +163,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "invalidate-sessions" {
-		path := filepath.Join(c.DataDir, databaseName)
-		if _, err := os.Stat(path); err != nil {
-			panic(err)
-		}
-		db := openDB(path)
+		db := openExistingDB(c.DataDir)
 		defer db.Close()
 		transact(db, func(q Store) any {
 			run(q, "DELETE FROM sessions")
@@ -184,17 +179,11 @@ func main() {
 		must(err)
 		password := strings.TrimSuffix(strings.TrimSuffix(string(input), "\n"), "\r")
 		value := hashPassword(password)
-		path := filepath.Join(c.DataDir, databaseName)
-		if _, err = os.Stat(path); err != nil {
-			panic(err)
-		}
-		db := openDB(path)
+		db := openExistingDB(c.DataDir)
 		defer db.Close()
 		transact(db, func(q Store) any {
 			one(q, "SELECT value FROM settings WHERE key='admin_hash'")
-			run(q, "UPDATE settings SET value=? WHERE key='admin_hash'", value)
-			run(q, "DELETE FROM sessions WHERE role='admin'")
-			run(q, "DELETE FROM login_attempts WHERE bucket IN ('admin','admin-password-change')")
+			setAdminPasswordHash(q, value)
 			audit(q, nil, "Administration serveur", "Mot de passe administrateur réinitialisé", "Opération hors ligne")
 			return nil
 		})

@@ -1,9 +1,48 @@
+# Configuration privée et clés
+*.env
+*.env.*
+!/.env.example
+deploy.conf
+.aws/
+.ssh/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Dépendances et exécutables locaux
 node_modules/
 dist/
 bin/
-.env
+/validahdah
+/validahdah-linux-*
+/SHA256SUMS
+*.exe
+*.test
+
+# Données clients, SQLite et sauvegardes
 data/
 backups/
-*.sqlite3*
+pdf/
+*.[pP][dD][fF]
+*.sqlite*
+*.db
+*.db-*
+*.bak
+*.tar
+*.tar.gz
+*.tgz
 *.zip
+
+# Journaux, résultats de tests et fichiers temporaires
+*.log
+*.tmp
+*.part
+coverage/
+coverage.out
+playwright-report/
+test-results/
+*.swp
+*~
 .DS_Store
+Thumbs.db

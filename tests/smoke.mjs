@@ -184,33 +184,64 @@ async function run() {
     note: "Merci de revoir la disposition générale.",
   });
   let reviewed = await guest.call("/projects/" + p.id);
-  assert.equal(reviewed.phases.length, 0);
+  assert.equal(reviewed.phases.length, 1);
   let detail = await admin.call("/documents/" + d.id);
   assert.equal(
     detail.decisions[0].note,
     "Merci de revoir la disposition générale.",
   );
-  await guest.call(
-    "/documents/" + d.id + "/decisions",
-    "POST",
-    { status: "approved" },
-    409,
-  );
-  await guest.call(
-    "/documents/" + d.id + "/comments",
-    "POST",
-    { page: 1, x: 0.1, y: 0.1, body: "Déjà traité" },
-    409,
-  );
-  await admin.call("/documents/" + d.id + "/decisions", "POST", {
-    status: "review",
+  const submit = "/documents/" + d.id + "/decisions";
+  const impostor = client();
+  await impostor.call("/login", "POST", {
+    slug: p.slug,
+    password: clientPassword,
+    name: "Camille Test",
   });
-  assert.equal((await guest.call("/projects/" + p.id)).phases.length, 1);
-  await guest.call("/documents/" + d.id + "/decisions", "POST", {
+  const changes = [
+    { body: "Remarque générale" },
+    { id: comment.id, body: "Cloison corrigée" },
+  ];
+  await impostor.call(
+    submit,
+    "POST",
+    { status: "approved", comments: changes },
+    403,
+  );
+  await guest.call(
+    submit,
+    "POST",
+    { status: "approved", comments: [{ body: "test" }, { body: "" }] },
+    400,
+  );
+  const unchanged = await guest.call("/documents/" + d.id);
+  assert.equal(unchanged.comments.length, 1);
+  assert.equal(unchanged.decisions.length, 1);
+  await guest.call(submit, "POST", {
     status: "approved",
+    version: detail.version,
+    comments: changes,
   });
-  assert.equal((await guest.call("/projects/" + p.id)).phases.length, 0);
-
+  const updated = await guest.call("/documents/" + d.id);
+  assert.equal(updated.comments[0].body, "Cloison corrigée");
+  assert.equal(updated.comments[0].page, 2);
+  assert.equal(updated.comments[0].x, 0.4);
+  assert.equal(updated.comments[1].page, 0);
+  assert.equal(updated.comments[1].x, undefined);
+  assert.equal(updated.comments[1].mine, 1);
+  assert.equal((await impostor.call("/documents/" + d.id)).comments[1].mine, 0);
+  assert.equal((await guest.call("/projects/" + p.id)).phases.length, 1);
+  await admin.call(
+    "/documents/" + d.id,
+    "PATCH",
+    { locked: true, version: detail.version },
+    409,
+  );
+  await guest.call(
+    submit,
+    "POST",
+    { status: "approved", version: detail.version, comments: changes },
+    409,
+  );
   await admin.call("/documents/" + d.id, "PATCH", { locked: true });
   await guest.call(
     "/documents/" + d.id + "/comments",
@@ -224,6 +255,12 @@ async function run() {
     { status: "changes" },
     409,
   );
+  await guest.call(
+    submit,
+    "POST",
+    { status: "changes", comments: changes },
+    409,
+  );
   await admin.call("/documents/" + d.id + "/comments", "POST", {
     page: 1,
     x: 0.2,
@@ -234,17 +271,18 @@ async function run() {
     resolved: true,
   });
   doc = await admin.call("/documents/" + d.id);
-  assert.equal(doc.comments[0].body, "Modifier cette cloison");
+  assert.equal(doc.comments[0].body, "Cloison corrigée");
   assert.equal(doc.comments[0].resolved, 1);
   assert.equal(doc.decisions[0].status, "approved");
-  assert.equal(doc.decisions.length, 3);
-  assert.equal(doc.decisions[2].status, "changes");
+  assert.equal(doc.decisions.length, 2);
+  assert.equal(doc.decisions[1].status, "changes");
   let n = await admin.call("/notifications");
   assert.ok(n.some((x) => x.document_id === d.id && x.status === "pending"));
   await admin.call("/documents/" + d.id, "PATCH", { locked: false });
   await admin.call("/documents/" + d.id, "PATCH", { archived: true });
   await guest.call("/documents/" + d.id, "GET", undefined, 404);
   await admin.call("/documents/" + d.id, "PATCH", { archived: false });
+  await admin.call("/documents/" + d.id, "PATCH", { locked: true });
   await admin.call("/projects/" + p.id + "/history");
   await guest.call("/update/check", "POST", {}, 403);
   await admin.call("/update/check", "POST", {});

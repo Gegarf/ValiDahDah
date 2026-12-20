@@ -197,7 +197,8 @@ func (a *App) getDocument(w http.ResponseWriter, r *http.Request) any {
 	access := docAccess(a.db, s, d)
 	result := one(a.db, "SELECT d.id,d.name,d.pages,d.size,d.created_at,d.locked,d.archived,d.phase_id,f.name AS phase_name,p.name AS project_name FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=?", d)
 	result["project_id"] = access["project_id"]
-	result["comments"] = list(a.db, "SELECT m.*,COALESCE(r.resolved,0) AS resolved,ROW_NUMBER() OVER(ORDER BY m.id) AS number FROM comments m LEFT JOIN resolutions r ON r.comment_id=m.id WHERE m.document_id=? ORDER BY m.id", d)
+	result["comments"] = documentComments(a.db, d, s, reviewerKey(r, s))
+	result["version"] = reviewVersion(a.db, d)
 	result["decisions"] = list(a.db, "SELECT * FROM decisions WHERE document_id=? ORDER BY id DESC", d)
 	return result
 }
@@ -210,6 +211,9 @@ func (a *App) patchDoc(w http.ResponseWriter, r *http.Request) any {
 		}
 		if v, ok := b["locked"]; ok {
 			lock := boolean(v)
+			if lock == 1 {
+				checkVersion(q, d, b)
+			}
 			run(q, "UPDATE documents SET locked=? WHERE id=?", lock, d)
 			action := "PDF déverrouillé"
 			if lock == 1 {
@@ -238,16 +242,96 @@ func coordinate(v any) float64 {
 	}
 	return x
 }
+
+// Le nom seul ne suffit pas avec un mot de passe partagé par projet.
+func reviewerKey(r *http.Request, s Session) string {
+	if c, err := r.Cookie("vali_reviewer"); err == nil && len(c.Value) == 64 {
+		return digest("reviewer:" + c.Value)
+	}
+	return digest("session:" + s.TokenHash)
+}
+
+func documentComments(q Store, d int64, s Session, key string) []Row {
+	rows := list(q, `SELECT m.id,m.document_id,m.page,m.x,m.y,m.author,m.role,m.created_at,
+ COALESCE(v.body,m.body) AS body, v.created_at AS edited_at,
+ COALESCE(r.resolved,0) AS resolved, ROW_NUMBER() OVER(ORDER BY m.id) AS number,
+ EXISTS(SELECT 1 FROM comment_owners o WHERE o.comment_id=m.id AND o.owner_hash=?
+ AND m.role='client' AND m.author=? AND ?='client') AS mine
+ FROM comments m LEFT JOIN resolutions r ON r.comment_id=m.id
+ LEFT JOIN comment_revisions v ON v.id=(SELECT MAX(id) FROM comment_revisions WHERE comment_id=m.id)
+ WHERE m.document_id=? ORDER BY m.id`, key, s.Name, s.Role, d)
+	for _, row := range rows {
+		if num(row["page"]) == 0 {
+			delete(row, "x")
+			delete(row, "y")
+		}
+	}
+	return rows
+}
+
+// Le couple identifie la dernière transmission et les ajouts directs du studio.
+func reviewVersion(q Store, d int64) string {
+	row := one(q, `SELECT (SELECT COALESCE(MAX(id),0) FROM decisions WHERE document_id=?) AS decision,
+ (SELECT COALESCE(MAX(id),0) FROM comments WHERE document_id=?) AS comment`, d, d)
+	return fmt.Sprintf("%d-%d", row["decision"], row["comment"])
+}
+func checkVersion(q Store, d int64, b Row) {
+	if version, ok := b["version"]; ok && version != reviewVersion(q, d) {
+		fail(409, "La relecture a changé. Actualisez le document avant de continuer.")
+	}
+}
+
+func addComment(q Store, s Session, key string, d int64, access, b Row) int64 {
+	// La page 0 désigne une remarque générale dans le schéma historique NOT NULL.
+	var page int64
+	var x, y float64
+	location := "ensemble du document"
+	if b["page"] != nil || b["x"] != nil || b["y"] != nil {
+		page = integer(b["page"], 1, num(access["pages"]))
+		x, y = coordinate(b["x"]), coordinate(b["y"])
+		location = fmt.Sprintf("page %d", page)
+	}
+	c := insert(q, "INSERT INTO comments(document_id,page,x,y,body,author,role,created_at) VALUES(?,?,?,?,?,?,?,?)", d, page, x, y, clean(b["body"], 6000), s.Name, s.Role, now())
+	if s.Role == "client" {
+		run(q, "INSERT INTO comment_owners VALUES(?,?)", c, key)
+	}
+	audit(q, access["project_id"], s.Name, "Remarque ajoutée", fmt.Sprintf("Document %d, %s, remarque %d", d, location, c))
+	return c
+}
+
+func saveReviewComments(q Store, s Session, key string, d int64, access Row, value any) {
+	if value == nil {
+		return
+	}
+	changes, ok := value.([]any)
+	if !ok || len(changes) > 200 {
+		bad("Liste de remarques invalide (200 maximum).")
+	}
+	for _, change := range changes {
+		b, ok := change.(map[string]any)
+		if !ok {
+			bad("Remarque invalide.")
+		}
+		if b["id"] == nil {
+			addComment(q, s, key, d, access, b)
+			continue
+		}
+		id := integer(b["id"], 1, 9007199254740991)
+		if s.Role != "client" || first(q, `SELECT 1 FROM comments m JOIN comment_owners o ON o.comment_id=m.id
+   WHERE m.id=? AND m.document_id=? AND m.role='client' AND m.author=? AND o.owner_hash=?`, id, d, s.Name, key) == nil {
+			forbidden()
+		}
+		run(q, "INSERT INTO comment_revisions(comment_id,body,created_at) VALUES(?,?,?)", id, clean(b["body"], 6000), now())
+		run(q, "UPDATE resolutions SET resolved=0,updated_at=? WHERE comment_id=? AND resolved=1", now(), id)
+		audit(q, access["project_id"], s.Name, "Remarque modifiée", fmt.Sprintf("Document %d, remarque %d", d, id))
+	}
+}
+
 func (a *App) comment(w http.ResponseWriter, r *http.Request) any {
 	s, d, b := a.auth(r, true), pathID(r), body(w, r)
 	return transact(a.db, func(q Store) any {
-		access := docAccess(q, s, d)
-		requireReview(q, s, d, access)
-		page := integer(b["page"], 1, num(access["pages"]))
-		x, y := coordinate(b["x"]), coordinate(b["y"])
-		c := insert(q, "INSERT INTO comments(document_id,page,x,y,body,author,role,created_at) VALUES(?,?,?,?,?,?,?,?)", d, page, x, y, clean(b["body"], 6000), s.Name, s.Role, now())
-		audit(q, access["project_id"], s.Name, "Remarque ajoutée", fmt.Sprintf("Document %d, page %d, remarque %d", d, page, c))
-		return Row{"id": c}
+		access := reviewAccess(q, s, d)
+		return Row{"id": addComment(q, s, reviewerKey(r, s), d, access, b)}
 	})
 }
 func (a *App) resolveComment(w http.ResponseWriter, r *http.Request) any {
@@ -268,12 +352,13 @@ func (a *App) resolveComment(w http.ResponseWriter, r *http.Request) any {
 func (a *App) decision(w http.ResponseWriter, r *http.Request) any {
 	s, d, b := a.auth(r, true), pathID(r), body(w, r)
 	return transact(a.db, func(q Store) any {
-		access := docAccess(q, s, d)
-		requireReview(q, s, d, access)
+		access := reviewAccess(q, s, d)
 		status := str(b["status"])
 		if status != "approved" && status != "changes" && !(s.Role == "admin" && status == "review") {
 			bad("Décision invalide.")
 		}
+		checkVersion(q, d, b)
+		saveReviewComments(q, s, reviewerKey(r, s), d, access, b["comments"])
 		run(q, "INSERT INTO decisions(document_id,status,author,role,created_at,note) VALUES(?,?,?,?,?,?)", d, status, s.Name, s.Role, now(), optionalText(b["note"], 4000))
 		action := "Modifications demandées"
 		if status == "approved" {

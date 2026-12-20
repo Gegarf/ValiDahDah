@@ -60,6 +60,18 @@ try {
       () => db.exec("UPDATE comments SET body='modifié'"),
       /immutable comment/,
     );
+    assert.equal(
+      db.prepare("SELECT body FROM comments ORDER BY id LIMIT 1").get().body,
+      "Modifier cette cloison",
+    );
+    assert.throws(
+      () => db.exec("DELETE FROM comment_revisions"),
+      /immutable revision/,
+    );
+    assert.throws(
+      () => db.exec("UPDATE comment_revisions SET body='test'"),
+      /immutable revision/,
+    );
     assert.throws(() => db.exec("DELETE FROM comments"), /immutable comment/);
     assert.throws(
       () => db.exec("UPDATE decisions SET status='review'"),

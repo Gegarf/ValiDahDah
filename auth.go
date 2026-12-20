@@ -45,28 +45,31 @@ func projectAccess(q Store, s Session, id int64) {
 	}
 	one(q, "SELECT 1 FROM projects WHERE id=? AND (archived=0 OR ?='admin')", id, s.Role)
 }
+
+const reviewStatusSQL = `COALESCE((
+	SELECT status FROM decisions WHERE document_id=d.id ORDER BY id DESC LIMIT 1
+), 'review')`
+
 func docAccess(q Store, s Session, id int64) Row {
-	d := one(q, "SELECT f.project_id,d.locked,d.pages FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=? AND ((d.archived=0 AND f.archived=0 AND p.archived=0) OR ?='admin')", id, s.Role)
+	d := one(q, `SELECT f.project_id, d.locked, d.pages
+		FROM documents d
+		JOIN phases f ON f.id=d.phase_id
+		JOIN projects p ON p.id=f.project_id
+		WHERE d.id=? AND ((d.archived=0 AND f.archived=0 AND p.archived=0) OR ?='admin')`, id, s.Role)
 	projectAccess(q, s, num(d["project_id"]))
 	return d
 }
-func reviewStatus(q Store, id int64) string {
-	r := first(q, "SELECT status FROM decisions WHERE document_id=? ORDER BY id DESC LIMIT 1", id)
-	if r == nil {
-		return "review"
-	}
-	return str(r["status"])
-}
-func requireReview(q Store, s Session, id int64, d Row) {
+
+func reviewAccess(q Store, s Session, id int64) Row {
+	d := docAccess(q, s, id)
 	if s.Role == "client" {
 		if num(d["locked"]) != 0 {
 			fail(409, "Ce PDF est verrouillé.")
 		}
-		if reviewStatus(q, id) != "review" {
-			fail(409, "La relecture de ce document est déjà terminée.")
-		}
 	}
+	return d
 }
+
 func throttle(q Store, bucket string, max int64) {
 	run(q, "DELETE FROM login_attempts WHERE reset_at<=?", unix())
 	run(q, "INSERT INTO login_attempts VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET count=count+1", bucket, unix()+600)
@@ -124,6 +127,14 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) any {
 		return nil
 	})
 	http.SetCookie(w, a.cookie(raw, false))
+	if role == "client" {
+		identity, err := r.Cookie("vali_reviewer")
+		key := randomHex(32)
+		if err == nil && len(identity.Value) == 64 {
+			key = identity.Value
+		}
+		http.SetCookie(w, &http.Cookie{Name: "vali_reviewer", Value: key, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookie, SameSite: http.SameSiteStrictMode, MaxAge: 365 * 86400})
+	}
 	return Session{Role: role, Name: name, CSRF: csrf, ProjectID: project}.public()
 }
 func (a *App) logout(w http.ResponseWriter, r *http.Request) any {
@@ -137,6 +148,12 @@ func resetPassword(q Store, p int64, s Session, value any) {
 	run(q, "DELETE FROM sessions WHERE project_id=?", p)
 	run(q, "DELETE FROM login_attempts WHERE bucket=?", "project:"+strconv.FormatInt(p, 10))
 	audit(q, p, s.Name, "Mot de passe client réinitialisé", "Sessions client révoquées")
+}
+
+func setAdminPasswordHash(q Store, replacement string) {
+	run(q, "UPDATE settings SET value=? WHERE key='admin_hash'", replacement)
+	run(q, "DELETE FROM sessions WHERE role='admin'")
+	run(q, "DELETE FROM login_attempts WHERE bucket IN ('admin','admin-password-change')")
 }
 
 // changeAdminPassword requires a live administrator session, CSRF, the old
@@ -160,9 +177,7 @@ func (a *App) changeAdminPassword(w http.ResponseWriter, r *http.Request) any {
 	}
 	replacement := hashPassword(p)
 	transact(a.db, func(q Store) any {
-		run(q, "UPDATE settings SET value=? WHERE key='admin_hash'", replacement)
-		run(q, "DELETE FROM sessions WHERE role='admin'")
-		run(q, "DELETE FROM login_attempts WHERE bucket IN ('admin','admin-password-change')")
+		setAdminPasswordHash(q, replacement)
 		audit(q, nil, s.Name, "Mot de passe administrateur modifié", "Sessions administrateur révoquées")
 		return nil
 	})

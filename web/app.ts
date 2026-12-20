@@ -426,7 +426,7 @@ function renderProjects(q = "") {
       );
 }
 function reviewPending(d: DocumentSummary) {
-  return !d.archived && !d.locked && d.status === "review";
+  return !d.archived && !d.locked;
 }
 function sharedPhases(project: Project, includeId: number | null = null) {
   return project.phases
@@ -1220,7 +1220,7 @@ function viewerHead() {
     (isAdmin()
       ? btn(
           "lock-doc",
-          d.locked ? "Déverrouiller" : "Verrouiller",
+          d.locked ? "Déverrouiller" : "Verrouiller et sauvegarder",
           d.locked ? "unlock" : "lock",
           "small",
         ) +
@@ -1272,11 +1272,67 @@ function renderViewer() {
   renderComments();
 }
 function canWrite() {
-  return (
-    isAdmin() ||
-    (!state.doc!.locked &&
-      (state.doc!.decisions[0]?.status || "review") === "review")
-  );
+  return isAdmin() || !state.doc!.locked;
+}
+
+function hasPending() {
+  return !!state.doc?.comments.some((c) => c.pending);
+}
+function unsent() {
+  return hasPending() || !!$("#commentBody")?.value.trim();
+}
+window.addEventListener("beforeunload", (e) => {
+  if (unsent()) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
+});
+
+function stageComment() {
+  const d = state.doc!,
+    draft = state.draft!;
+  const body = $("#commentBody").value.trim();
+  if (!body) throw Error("Écrivez votre remarque.");
+  const existing = d.comments.find((c) => c.id === draft.editId);
+  if (existing) {
+    existing.body = body;
+    existing.pending = true;
+    existing.resolved = 0;
+  } else {
+    const number = d.comments.length + 1;
+    d.comments.push({
+      ...draft,
+      id: -number,
+      number,
+      document_id: d.id,
+      author: state.auth!.name,
+      role: "client",
+      mine: 1,
+      body,
+      created_at: new Date().toISOString(),
+      resolved: 0,
+      pending: true,
+    });
+  }
+  state.draft = null;
+  state.filter = "all";
+  state.selected = existing?.id ?? -d.comments.length;
+  renderPins();
+  renderComments();
+  document
+    .querySelector(".comment-card.active")
+    ?.scrollIntoView({ block: "nearest" });
+}
+
+function reviewChanges(d: Doc) {
+  return d.comments
+    .filter((c) => c.pending)
+    .map((c) => {
+      if (c.id > 0) return { id: c.id, body: c.body };
+      return c.page
+        ? { page: c.page, x: c.x, y: c.y, body: c.body }
+        : { body: c.body };
+    });
 }
 async function renderPage() {
   if (!state.pdf || state.view !== "viewer") return;
@@ -1310,6 +1366,10 @@ async function renderPage() {
   canvas.onclick = (e) => {
     if (!canWrite()) {
       toast("Ce document n’est plus ouvert à la relecture.");
+      return;
+    }
+    if (state.draft) {
+      $("#commentBody").focus();
       return;
     }
     let r = canvas.getBoundingClientRect();
@@ -1354,7 +1414,6 @@ async function goPage(n: number) {
     return;
   }
   state.page = n;
-  state.draft = null;
   state.selected = null;
   renderComments();
   await renderPage();
@@ -1378,7 +1437,7 @@ function renderPins() {
     b.setAttribute("aria-label", b.title);
     wrap.append(b);
   }
-  if (state.draft?.page === state.page) {
+  if (state.draft?.page === state.page && !state.draft.editId) {
     let b = document.createElement("span");
     b.className = "pin draft";
     b.style.left = state.draft.x * 100 + "%";
@@ -1404,13 +1463,18 @@ function renderComments() {
     '<div class="comment-head"><div class="spread"><h2>Remarques <span class="muted" style="font-size:13px;font-weight:400">' +
     d.comments.length +
     "</span></h2>" +
-    btn(
-      "refresh-doc",
-      "",
-      "refresh",
-      "icon",
-      'title="Actualiser les remarques" aria-label="Actualiser"',
-    ) +
+    (canWrite() && !state.draft
+      ? btn("general-comment", "Remarque générale", "plus", "small")
+      : "") +
+    (hasPending() || state.draft
+      ? ""
+      : btn(
+          "refresh-doc",
+          "",
+          "refresh",
+          "icon",
+          'title="Actualiser les remarques" aria-label="Actualiser"',
+        )) +
     '</div><div class="filters">' +
     [
       ["all", "Toutes"],
@@ -1442,15 +1506,37 @@ function renderComments() {
               '</span><div style="flex:1;min-width:0"><div class="comment-author">' +
               es(c.author) +
               (c.role === "admin" ? " · Studio" : "") +
-              '</div><div class="comment-meta">Page ' +
-              c.page +
+              '</div><div class="comment-meta">' +
+              (c.page ? "Page " + c.page : "Document entier") +
               " · " +
-              date(c.created_at) +
+              (c.pending
+                ? "À envoyer"
+                : c.edited_at
+                  ? "Modifiée le " + date(c.edited_at)
+                  : date(c.created_at)) +
               "</div></div>" +
               (c.resolved ? '<span class="pill approved">Traitée</span>' : "") +
               "</div><p>" +
               es(c.body) +
               "</p>" +
+              (c.mine && canWrite() && !state.draft
+                ? btn(
+                    "edit-comment",
+                    "Modifier",
+                    "edit",
+                    "small",
+                    'data-id="' + c.id + '"',
+                  )
+                : "") +
+              (c.pending && c.id < 0 && !state.draft
+                ? btn(
+                    "discard-comment",
+                    "Retirer",
+                    "",
+                    "subtle small",
+                    'data-id="' + c.id + '"',
+                  )
+                : "") +
               (isAdmin()
                 ? btn(
                     "resolve",
@@ -1473,13 +1559,16 @@ function renderComments() {
         (state.filter === "all" ? "" : "dans ce filtre") +
         "</strong><span>" +
         (canWrite()
-          ? "Cliquez sur un point de la page pour ajouter une remarque."
+          ? "Ajoutez une remarque générale ou cliquez sur le PDF pour indiquer un emplacement."
           : "La relecture de ce document est terminée ou verrouillée.") +
         "</span></div>") +
     "</div>" +
     (state.draft
-      ? '<div class="compose"><div class="spread"><strong>Nouvelle remarque · page ' +
-        state.draft.page +
+      ? '<div class="compose"><div class="spread"><strong>' +
+        (state.draft.editId ? "Modifier" : "Nouvelle remarque") +
+        (state.draft.page
+          ? " · page " + state.draft.page
+          : " · document entier") +
         "</strong>" +
         btn(
           "cancel-draft",
@@ -1490,8 +1579,15 @@ function renderComments() {
         ) +
         '</div><textarea id="commentBody" maxlength="6000" placeholder="Saisissez votre remarque…" aria-label="Votre remarque">' +
         es(oldText) +
-        '</textarea><div class="spread"><small>Datée et conservée définitivement.</small>' +
-        btn("send-comment", "Publier", "check", "primary small") +
+        '</textarea><div class="spread"><small>' +
+        (isAdmin() ? "Datée et conservée." : "Envoi avec votre décision.") +
+        "</small>" +
+        btn(
+          "send-comment",
+          isAdmin() ? "Publier" : state.draft.editId ? "Appliquer" : "Ajouter",
+          "check",
+          "primary small",
+        ) +
         "</div></div>"
       : "") +
     decisionPanel(d);
@@ -1501,9 +1597,8 @@ async function selectComment(id: number) {
   let c = state.doc!.comments.find((c) => c.id === id);
   if (!c) return;
   state.selected = id;
-  state.draft = null;
   if (state.filter === "open" && c.resolved) state.filter = "all";
-  if (c.page !== state.page) {
+  if (c.page && c.page !== state.page) {
     state.page = c.page;
     await renderPage();
   }
@@ -1518,6 +1613,7 @@ async function reloadDoc() {
   if (!id) return;
   let updated = await api<Doc>("/documents/" + id);
   if (state.doc?.id !== id || state.view !== "viewer") return;
+  if (hasPending() || state.draft) return;
   state.doc = updated;
   const projectDoc = state.project?.phases
     .flatMap((f) => f.documents)
@@ -1561,19 +1657,26 @@ function decisionPanel(d: Doc) {
       '<div class="info">' +
       icon("lock") +
       " Ce document n’est plus ouvert à la relecture.</div>";
-  else if (state.draft)
+  else if (state.draft && isAdmin())
     html +=
       '<p class="muted" style="font-size:12px">Publiez ou annulez la remarque en cours avant de terminer.</p>';
   else
     html +=
+      (!isAdmin()
+        ? '<p class="muted" style="font-size:12px;margin:6px 0">' +
+          (hasPending() ? "Remarques en attente d’envoi. " : "") +
+          "Vous pouvez modifier votre envoi jusqu’au verrouillage par le studio.</p>"
+        : "") +
       '<div class="row">' +
       btn(
         "finish-review",
-        last && last.status !== "review"
-          ? "Changer la décision"
-          : "Terminer la relecture",
+        !isAdmin()
+          ? "Valider la relecture"
+          : last && last.status !== "review"
+            ? "Changer la décision"
+            : "Terminer la relecture",
         "check",
-        last && last.status !== "review" ? "small" : "primary",
+        isAdmin() && last && last.status !== "review" ? "small" : "primary",
       ) +
       "</div>";
   if (last)
@@ -1600,6 +1703,7 @@ function decisionModal() {
     toast("Ce document n’est plus ouvert à la relecture.");
     return;
   }
+  if (state.draft && !isAdmin()) stageComment();
   if (state.draft) {
     toast("Publiez ou annulez la remarque en cours.");
     return;
@@ -1609,6 +1713,7 @@ function decisionModal() {
     return;
   }
   const documentId = state.doc!.id;
+  const changes = reviewChanges(state.doc!);
   const last = state.doc!.decisions[0];
   modal(
     last && last.status !== "review"
@@ -1618,9 +1723,14 @@ function decisionModal() {
       "<p><strong>" +
         es(state.doc!.name) +
         "</strong></p>" +
+        (changes.length
+          ? "<p>" +
+            count(changes.length, "remarque") +
+            " à transmettre avec votre décision.</p>"
+          : "") +
         "<p>Choisissez l’issue de votre relecture pour ce document :</p>" +
         '<label class="check"><input type="radio" name="status" value="approved" required style="width:18px;height:18px;min-height:0;padding:0;margin:0;flex:0 0 18px;accent-color:var(--green)"> <strong>Valider le document</strong></label><small style="padding-left:27px">Le document me convient en l’état.</small>' +
-        '<label class="check"><input type="radio" name="status" value="changes" required style="width:18px;height:18px;min-height:0;padding:0;margin:0;flex:0 0 18px;accent-color:var(--green)"> <strong>Demander des modifications</strong></label><small style="padding-left:27px">Le document nécessite des corrections. Vos remarques sur le plan restent associées au PDF.</small>' +
+        '<label class="check"><input type="radio" name="status" value="changes" required style="width:18px;height:18px;min-height:0;padding:0;margin:0;flex:0 0 18px;accent-color:var(--green)"> <strong>Demander des modifications</strong></label><small style="padding-left:27px">Le document nécessite des corrections. Vos remarques restent associées au PDF.</small>' +
         '<div id="decisionNote" hidden>' +
         textarea("note", "Précision générale (facultative)") +
         "</div>" +
@@ -1634,11 +1744,16 @@ function decisionModal() {
       if (!status) throw Error("Choisissez une décision.");
       await api("/documents/" + documentId + "/decisions", "POST", {
         status,
+        version: state.doc!.version,
+        comments: changes,
         note: status === "changes" ? f.get("note") : "",
       });
       dialog.close();
       if (isAdmin()) await reloadDoc();
-      else await openProject(state.project!.id);
+      else {
+        state.doc!.comments.forEach((c) => (c.pending = false));
+        await reloadDoc();
+      }
       toast(
         status === "approved"
           ? "Validation enregistrée."
@@ -1751,6 +1866,14 @@ async function start() {
 }
 async function action(el: HTMLElement & { disabled?: boolean }) {
   let id = Number(el.dataset.id);
+  if (
+    ["open-doc", "back-project", "client-home", "logout", "dashboard"].includes(
+      el.dataset.action || "",
+    ) &&
+    unsent() &&
+    !confirm("Quitter et abandonner les remarques non envoyées ?")
+  )
+    return;
   switch (el.dataset.action) {
     case "dashboard":
       await dashboard();
@@ -1871,12 +1994,43 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "select-comment":
       await selectComment(id);
       break;
+    case "general-comment":
+    case "edit-comment": {
+      if (!canWrite() || state.draft) break;
+      const c = state.doc!.comments.find((c) => c.id === id && c.mine);
+      if (el.dataset.action === "edit-comment" && !c) break;
+      state.draft = c
+        ? { editId: id, page: c.page, x: c.x, y: c.y }
+        : { page: 0, x: 0, y: 0 };
+      renderComments();
+      $("#commentBody").value = c?.body || "";
+      $("#commentBody").focus();
+      break;
+    }
+    case "discard-comment": {
+      const comments = state.doc!.comments.filter(
+        (c) => c.id !== id || id >= 0,
+      );
+      comments.forEach((c, i) => {
+        c.number = i + 1;
+        if (c.id < 0) c.id = -c.number;
+      });
+      state.doc!.comments = comments;
+      state.selected = null;
+      renderComments();
+      renderPins();
+      break;
+    }
     case "cancel-draft":
       state.draft = null;
       renderPins();
       renderComments();
       break;
     case "send-comment": {
+      if (!isAdmin()) {
+        stageComment();
+        break;
+      }
       let text = $("#commentBody").value.trim();
       if (!text) {
         toast("Écrivez votre remarque.");
@@ -1887,7 +2041,7 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
         let r = await api<Created>(
           "/documents/" + state.doc!.id + "/comments",
           "POST",
-          { ...state.draft, body: text },
+          state.draft?.page ? { ...state.draft, body: text } : { body: text },
         );
         state.draft = null;
         await reloadDoc();
@@ -1911,10 +2065,13 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "lock-doc":
       await api("/documents/" + state.doc!.id, "PATCH", {
         locked: !state.doc!.locked,
+        version: state.doc!.version,
       });
       await reloadDoc();
       toast(
-        state.doc!.locked ? "Document verrouillé." : "Document déverrouillé.",
+        state.doc!.locked
+          ? "Relecture sauvegardée et verrouillée."
+          : "Document déverrouillé.",
       );
       break;
     case "doc-edit":
@@ -1979,7 +2136,7 @@ setInterval(() => {
   if (state.view === "settings") refreshUpdatePanel();
 }, 5000);
 setInterval(() => {
-  if (state.view === "viewer" && !state.draft && !dialog.open)
+  if (state.view === "viewer" && !state.draft && !hasPending() && !dialog.open)
     reloadDoc().catch((e) => {
       if ((e as { status?: number }).status === 401) {
         closePDF();

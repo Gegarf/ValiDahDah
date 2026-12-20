@@ -49,6 +49,9 @@ export interface Pin {
   y: number;
 }
 export interface Comment extends Pin {
+  mine: number;
+  pending?: boolean;
+  edited_at?: string;
   id: number;
   number: number;
   document_id: number;
@@ -67,6 +70,7 @@ export interface Decision {
   note: string;
 }
 export interface Doc extends Omit<DocumentSummary, "comments" | "status"> {
+  version: string;
   phase_id: number;
   project_id: number;
   phase_name: string;
@@ -153,7 +157,7 @@ export interface State {
   zoom: number;
   filter: string;
   selected: number | null;
-  draft: Pin | null;
+  draft: (Pin & { editId?: number }) | null;
   view: string;
   renderToken: number;
   renderTask: RenderTask | null;

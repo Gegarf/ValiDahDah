@@ -14,8 +14,8 @@ const projectSummarySQL = `SELECT p.id,p.slug,p.name,p.client,p.email,p.descript
 FROM projects p ORDER BY p.archived,p.created_at DESC`
 const docSummarySQL = `SELECT d.id,d.name,d.pages,d.size,d.created_at,d.locked,d.archived,
 (SELECT COUNT(*) FROM comments m WHERE m.document_id=d.id) AS comments,
-COALESCE((SELECT status FROM decisions s WHERE s.document_id=d.id ORDER BY s.id DESC LIMIT 1),'review') AS status FROM documents d`
-const pendingSQL = `d.archived=0 AND d.locked=0 AND COALESCE((SELECT status FROM decisions s WHERE s.document_id=d.id ORDER BY s.id DESC LIMIT 1),'review')='review'`
+` + reviewStatusSQL + ` AS status FROM documents d`
+const pendingSQL = `d.archived=0 AND d.locked=0`
 
 func (a *App) share(slug string) string { return a.cfg.PublicURL + "/p/" + slug }
 func (a *App) registerProjects(m *http.ServeMux) {

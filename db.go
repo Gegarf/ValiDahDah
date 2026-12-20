@@ -215,6 +215,13 @@ func verifyPassword(v any, hash string) bool {
 func audit(q Store, p any, author, action, detail string) {
 	run(q, "INSERT INTO audit(project_id,author,action,detail,created_at) VALUES(?,?,?,?,?)", p, author, action, detail, now())
 }
+func openExistingDB(dataDir string) *sql.DB {
+	path := filepath.Join(dataDir, databaseName)
+	_, err := os.Stat(path)
+	must(err)
+	return openDB(path)
+}
+
 func openDB(path string) *sql.DB {
 	db, err := sql.Open("sqlite", path)
 	must(err)

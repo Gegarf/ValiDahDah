@@ -49,3 +49,13 @@ CREATE INDEX IF NOT EXISTS idx_decisions_document ON decisions(document_id,id);
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_pending ON notifications(status,next_attempt);
 CREATE INDEX IF NOT EXISTS idx_audit_project ON audit(project_id,id);
+
+-- Les remarques historiques sans preuve d'auteur restent en lecture seule.
+CREATE TABLE IF NOT EXISTS comment_owners(
+ comment_id INTEGER PRIMARY KEY REFERENCES comments(id), owner_hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS comment_revisions(
+ id INTEGER PRIMARY KEY, comment_id INTEGER NOT NULL REFERENCES comments(id),
+ body TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_comment_revisions ON comment_revisions(comment_id,id);
+CREATE TRIGGER IF NOT EXISTS revisions_no_update BEFORE UPDATE ON comment_revisions BEGIN SELECT RAISE(ABORT,'immutable revision'); END;
+CREATE TRIGGER IF NOT EXISTS revisions_no_delete BEFORE DELETE ON comment_revisions BEGIN SELECT RAISE(ABORT,'immutable revision'); END;

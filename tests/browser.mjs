@@ -67,7 +67,9 @@ try {
     .getByRole("button", { name: "Téléverser le PDF", exact: true })
     .click();
   await a.locator("canvas.page-canvas").waitFor();
-  await a.getByRole("button", { name: "Verrouiller", exact: true }).click();
+  await a
+    .getByRole("button", { name: "Verrouiller et sauvegarder", exact: true })
+    .click();
   await a.getByRole("button", { name: "Déverrouiller", exact: true }).waitFor();
   const ctx = await browser.newContext({
     viewport: { width: 1440, height: 950 },
@@ -99,17 +101,19 @@ try {
   await c
     .locator("#commentBody")
     .fill("Remarque créée depuis le navigateur sur la deuxième page.");
-  await c.getByRole("button", { name: "Publier" }).click();
+  await c.getByRole("button", { name: "Ajouter", exact: true }).click();
   await c
     .getByText("Remarque créée depuis le navigateur sur la deuxième page.", {
       exact: true,
     })
     .waitFor();
+  await c.getByRole("button", { name: "Remarque générale" }).click();
+  await c.locator("#commentBody").fill("Avis sur le dossier");
   await c.screenshot({
     path: (process.env.TEST_ARTIFACTS || "/tmp") + "/validah-viewer.png",
   });
   await c
-    .getByRole("button", { name: "Terminer la relecture", exact: true })
+    .getByRole("button", { name: "Valider la relecture", exact: true })
     .click();
   await c.getByLabel("Demander des modifications", { exact: true }).check();
   await c
@@ -124,32 +128,38 @@ try {
   await c
     .getByText("Demande de modifications enregistrée.", { exact: true })
     .waitFor();
-  await c
-    .getByRole("heading", { name: "Aucun document à réviser", exact: true })
-    .waitFor();
-  if (await c.locator(".phase").count())
-    throw Error("Phase déjà traitée visible");
-  // Re-open by administrator then verify the alternative validation outcome.
+  await c.reload();
+  const general = c
+    .locator(".comment-card")
+    .filter({ hasText: "Avis sur le dossier" });
+  await general.getByRole("button", { name: "Modifier" }).click();
+  await c.locator("#commentBody").fill("Avis corrigé");
+  await c.getByRole("button", { name: "Appliquer" }).click();
+  await c.getByRole("button", { name: "Valider la relecture" }).click();
+  await c.getByLabel("Valider le document", { exact: true }).check();
+  await c.getByRole("button", { name: "Confirmer la validation" }).click();
+  await c.getByText("Validation enregistrée.", { exact: true }).waitFor();
   await a.goto(BASE);
   await a.locator('.proj[data-id="' + p.id + '"]').click();
   const target = a.locator(".doc-row").filter({ hasText: "Plans à réviser" });
   await target.click();
   await a.locator("canvas.page-canvas").waitFor();
-  a.once("dialog", (dlg) => dlg.accept());
   await a
-    .getByRole("button", { name: "Remettre en relecture", exact: true })
-    .click();
-  await a.getByText("Document remis en relecture.", { exact: true }).waitFor();
+    .locator(".comment-card")
+    .filter({ hasText: "Avis corrigé" })
+    .waitFor();
+  await a.getByRole("button", { name: "Verrouiller et sauvegarder" }).click();
+  await a.getByRole("button", { name: "Déverrouiller" }).waitFor();
   await c.reload();
-  await c.locator("canvas.page-canvas").waitFor();
-  await c
-    .getByRole("button", { name: "Terminer la relecture", exact: true })
-    .click();
-  await c.getByLabel("Valider le document", { exact: true }).check();
-  await c.getByRole("button", { name: "Confirmer la validation" }).click();
-  await c.getByText("Validation enregistrée.", { exact: true }).waitFor();
   await c
     .getByRole("heading", { name: "Aucun document à réviser", exact: true })
+    .waitFor();
+  await a.getByRole("button", { name: "Déverrouiller" }).click();
+  await a.getByRole("button", { name: "Verrouiller et sauvegarder" }).waitFor();
+  await c.reload();
+  await c
+    .locator(".comment-card")
+    .filter({ hasText: "Avis corrigé" })
     .waitFor();
   await a.getByRole("button", { name: "Retour au projet" }).click();
   await a.locator(".nav-btn[data-action=settings]").click();
