@@ -1,0 +1,32 @@
+[Unit]
+Description=ValiDahDah - portail de relecture et validation
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=validahdah-go
+Group=validahdah-go
+WorkingDirectory=/opt/validahdah-go/current
+EnvironmentFile=/etc/validahdah-go/app.env
+ExecStart=/opt/validahdah-go/current/validahdah
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/validahdah-go
+ReadOnlyPaths=/var/lib/validahdah-go-control /var/backups/validahdah-go
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

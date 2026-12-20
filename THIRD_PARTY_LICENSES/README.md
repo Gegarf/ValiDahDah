@@ -1,0 +1,39 @@
+# Dépendances Go
+Licences incluses pour la distribution des exécutables autonomes. Les ressources PDF.js ont leurs licences propres dans public/assets/vendor/pdfjs.
+
+- github.com/clipperhouse/uax29/v2 v2.7.0 — github.com_clipperhouse_uax29_v2/
+- github.com/dustin/go-humanize v1.1.0 — github.com_dustin_go-humanize/
+- github.com/google/jsonschema-go v0.4.3 — github.com_google_jsonschema-go/
+- github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 — github.com_google_pprof/
+- github.com/google/uuid v1.6.0 — github.com_google_uuid/
+- github.com/hashicorp/golang-lru/v2 v2.0.7 — github.com_hashicorp_golang-lru_v2/
+- github.com/hhrutter/tiff v1.0.7 — github.com_hhrutter_tiff/
+- github.com/joho/godotenv v1.5.1 — github.com_joho_godotenv/
+- github.com/mattn/go-isatty v0.0.24 — github.com_mattn_go-isatty/
+- github.com/mattn/go-runewidth v0.0.31 — github.com_mattn_go-runewidth/
+- github.com/ncruces/go-strftime v1.1.0 — github.com_ncruces_go-strftime/
+- github.com/pdfcpu/pdfcpu v0.16.4 — github.com_pdfcpu_pdfcpu/
+- github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec — github.com_remyoudompheng_bigfft/
+- github.com/xdg-go/stringprep v1.0.4 — github.com_xdg-go_stringprep/
+- go.yaml.in/yaml/v3 v3.0.5 — go.yaml.in_yaml_v3/
+- golang.org/x/crypto v0.62.0 — golang.org_x_crypto/
+- golang.org/x/image v0.47.0 — golang.org_x_image/
+- golang.org/x/mod v0.43.0 — golang.org_x_mod/
+- golang.org/x/sync v0.25.0 — golang.org_x_sync/
+- golang.org/x/sys v0.51.0 — golang.org_x_sys/
+- golang.org/x/text v0.45.0 — golang.org_x_text/
+- golang.org/x/tools v0.53.0 — golang.org_x_tools/
+- modernc.org/cc/v4 v4.30.6-0.20261101114202-1b9d1a076f6b — modernc.org_cc_v4/
+- modernc.org/ccgo/v4 v4.38.1 — modernc.org_ccgo_v4/
+- modernc.org/fileutil v1.4.0 — modernc.org_fileutil/
+- modernc.org/gc/v2 v2.6.5 — modernc.org_gc_v2/
+- modernc.org/gc/v3 v3.2.0 — modernc.org_gc_v3/
+- modernc.org/goabi0 v0.2.0 — modernc.org_goabi0/
+- modernc.org/libc v1.80.1 — modernc.org_libc/
+- modernc.org/mathutil v1.7.1 — modernc.org_mathutil/
+- modernc.org/memory v1.12.1 — modernc.org_memory/
+- modernc.org/opt v0.2.0 — modernc.org_opt/
+- modernc.org/sortutil v1.2.1 — modernc.org_sortutil/
+- modernc.org/sqlite v1.64.0 — modernc.org_sqlite/
+- modernc.org/strutil v1.2.1 — modernc.org_strutil/
+- modernc.org/token v1.1.0 — modernc.org_token/

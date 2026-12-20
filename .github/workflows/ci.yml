@@ -1,0 +1,71 @@
+name: Tests et distribution des versions stables
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: npm ci
+      - run: npm run build:web
+      - run: go vet ./...
+      - run: CGO_ENABLED=0 go test ./...
+      - run: mkdir -p bin && CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/validahdah .
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - run: npm run test:supervisor
+  release:
+    needs: test
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: npm ci
+      - run: npm run build:web
+      - name: Exécutables Linux autonomes et empreintes
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${tag#v}"
+          [[ "$(node -p 'require("./package.json").version')" == "$version" ]]
+          mkdir -p release
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=$version" -o "release/validahdah-linux-$arch" .
+          done
+          tar -czf release/validahdah-install.tar.gz deploy README.md .env.example THIRD_PARTY_LICENSES
+          (cd release && sha256sum validahdah-linux-amd64 validahdah-linux-arm64 validahdah-install.tar.gz > SHA256SUMS)
+      - name: Publier la GitHub Release stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          # Tags immuables : refuser de réécrire les assets d'une release existante.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Une publication portant ce numéro existe déjà. Créez un nouveau tag."; exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "ValiDahDah $GITHUB_REF_NAME" --generate-notes --latest

@@ -1,0 +1,10 @@
+[Unit]
+Description=ValiDahDah - contrôle des demandes de maintenance
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=1min
+Unit=validahdah-go-maintenance.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,28 @@
+{
+  "name": "validahdah",
+  "version": "0.4.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "npm run build:web && go build -buildvcs=false -trimpath -o bin/validahdah .",
+    "typecheck": "tsc -p tsconfig.web.json",
+    "build:web": "npm run typecheck && vite build",
+    "start": "./bin/validahdah",
+    "dev": "npm run build:web && go run -buildvcs=false .",
+    "test": "node tests/run.mjs",
+    "test:browser": "node tests/run.mjs --browser",
+    "test:supervisor": "bash tests/update-supervisor.sh",
+    "format": "prettier --write web tests/*.mjs *.json *.ts .github/workflows/ci.yml && gofmt -w ."
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "playwright": "^1.56.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.2"
+  }
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+bin/
+.env
+data/
+backups/
+*.sqlite3*
+*.zip
+.DS_Store
