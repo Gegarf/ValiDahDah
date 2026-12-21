@@ -2,6 +2,8 @@ package main
 
 import (
 	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,26 +47,24 @@ func (a *App) exportProject(w http.ResponseWriter, r *http.Request) {
 		defer a.mu.Unlock()
 		s := a.admin(r, false)
 		projectAccess(a.db, s, p)
-		project := one(a.db, "SELECT id,name,client,email,description,created_at,archived FROM projects WHERE id=?", p)
+		project := one(a.db, "SELECT id,name,email,created_at FROM projects WHERE id=?", p)
 		projectName = exportName(str(project["name"]), p)
 		phases := list(a.db, "SELECT * FROM phases WHERE project_id=? ORDER BY position,id", p)
 		for _, phase := range phases {
 			phaseNames[num(phase["id"])] = exportName(str(phase["name"]), num(phase["id"]))
 		}
-		documents = list(a.db, `SELECT d.id,d.phase_id,COALESCE(d.root_id,d.id) AS root_id,d.revision,d.name,d.storage,d.pages,d.size,d.sha256,d.created_at,d.locked,d.archived
+		documents = list(a.db, `SELECT d.id,d.phase_id,d.name,d.storage,d.pages,d.size,d.sha256,d.created_at,`+reviewLockedSQL+` AS locked
 		 FROM documents d JOIN phases f ON f.id=d.phase_id WHERE f.project_id=? ORDER BY d.id`, p)
 		for _, d := range documents {
 			id := num(d["id"])
-			root := num(d["root_id"])
-			documentNames[root] = exportName(str(d["name"]), root)
+			documentNames[id] = exportName(str(d["name"]), id)
 			d["comments"] = documentComments(a.db, id, s, "")
 			for _, c := range d["comments"].([]Row) {
 				delete(c, "mine")
 			}
 			d["decisions"] = list(a.db, "SELECT * FROM decisions WHERE document_id=? ORDER BY id", id)
 		}
-		manifest = Row{"portal_name": portalName(a.db), "project": project, "phases": phases, "documents": documents,
-			"audit": list(a.db, "SELECT * FROM audit WHERE project_id=? ORDER BY id", p)}
+		manifest = Row{"portal_name": portalName(a.db), "studio_name": studioName(a.db), "project": project, "phases": phases, "documents": documents}
 	}()
 	select {
 	case a.uploadSlot <- struct{}{}:
@@ -82,11 +82,8 @@ func (a *App) exportProject(w http.ResponseWriter, r *http.Request) {
 			panic("Nom PDF invalide")
 		}
 		path := filepath.Join(a.cfg.DataDir, "pdf", storage)
-		folder := phaseNames[num(d["phase_id"])] + "/" + documentNames[num(d["root_id"])]
-		name := fmt.Sprintf("%s/R%02d.pdf", folder, num(d["revision"]))
-		if pdfHash(path) != str(d["sha256"]) {
-			fail(409, "L’empreinte d’un PDF a changé. Vérifiez le fichier original.")
-		}
+		folder := phaseNames[num(d["phase_id"])] + "/" + documentNames[num(d["id"])]
+		name := folder + "/original.pdf"
 		d["file"] = name
 		delete(d, "storage")
 		func() {
@@ -95,15 +92,19 @@ func (a *App) exportProject(w http.ResponseWriter, r *http.Request) {
 			defer original.Close()
 			entry, err := z.Create(name)
 			must(err)
-			_, err = io.Copy(entry, original)
+			checksum := sha256.New()
+			_, err = io.Copy(io.MultiWriter(entry, checksum), original)
 			must(err)
+			if hex.EncodeToString(checksum.Sum(nil)) != str(d["sha256"]) {
+				fail(409, "L’empreinte d’un PDF a changé. Vérifiez le fichier original.")
+			}
 		}()
 		comments := d["comments"].([]Row)
 		decisions := d["decisions"].([]Row)
 		if len(comments) == 0 && len(decisions) == 0 {
 			continue
 		}
-		name = fmt.Sprintf("%s/R%02d-annote.pdf", folder, num(d["revision"]))
+		name = folder + "/annote.pdf"
 		entry, err := z.Create(name)
 		must(err)
 		createAnnotatedPDF(r.Context(), a.cfg.DataDir, storage, comments, decisions, entry)

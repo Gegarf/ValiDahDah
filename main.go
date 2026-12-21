@@ -22,8 +22,8 @@ import (
 	"time"
 )
 
-// Version is set by the release build (go build -ldflags '-X main.version=0.7.0').
-var version = "0.7.0"
+// Version is set by the release build (go build -ldflags '-X main.version=0.8.4').
+var version = "0.8.4"
 
 //go:embed all:dist/web
 var webFiles embed.FS
@@ -90,9 +90,12 @@ func recoverHTTP(next http.Handler) http.Handler {
 func (a *App) route(m *http.ServeMux, pattern string, h jsonHandler) {
 	m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		// Serializes short DB operations; upload parsing and file streaming use separate handlers.
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		respond(w, 200, h(w, r))
+		result := func() any {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return h(w, r)
+		}()
+		respond(w, 200, result)
 	})
 }
 func (a *App) handler() http.Handler {
@@ -125,7 +128,7 @@ func (a *App) handler() http.Handler {
 	serveIndex := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = indexTemplate.Execute(w, struct{ Name string }{portalName(a.db)})
+		_ = indexTemplate.Execute(w, struct{ Name, Studio string }{portalName(a.db), studioName(a.db)})
 	}
 	m.HandleFunc("GET /{$}", serveIndex)
 	m.HandleFunc("GET /projet", serveIndex)
@@ -193,7 +196,7 @@ func main() {
 			name = portalName(db)
 			db.Close()
 		}
-		if err := sendSMTP(smtp, os.Args[2], name+" — Test SMTP", "Message de test du portail DahDah Studio.\r\n"); err != nil {
+		if err := sendSMTP(smtp, os.Args[2], name+" — Test SMTP", "Message de test du portail "+name+".\r\n"); err != nil {
 			panic("Échec SMTP : vérifiez les paramètres du serveur et les certificats.")
 		}
 		fmt.Println("Message de test accepté par le serveur SMTP.")

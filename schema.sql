@@ -1,8 +1,9 @@
 CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE projects(
- id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, client TEXT NOT NULL,
- email TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
- created_at TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0,
+ id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+ email TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ share_nonce TEXT NOT NULL DEFAULT '',
  access_enabled INTEGER NOT NULL DEFAULT 1 CHECK(access_enabled IN (0,1)));
 CREATE TABLE client_links(
  token_hash TEXT PRIMARY KEY CHECK(length(token_hash)=64), project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -10,18 +11,13 @@ CREATE TABLE client_links(
 CREATE INDEX idx_client_links_project ON client_links(project_id);
 CREATE TABLE phases(
  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
- name TEXT NOT NULL, position INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
--- Each row is an immutable PDF revision. The first revision is the root.
+ name TEXT NOT NULL, position INTEGER NOT NULL);
 CREATE TABLE documents(
  id INTEGER PRIMARY KEY AUTOINCREMENT, phase_id INTEGER NOT NULL REFERENCES phases(id),
- root_id INTEGER REFERENCES documents(id) DEFERRABLE INITIALLY DEFERRED,
- revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>=1),
  name TEXT NOT NULL, storage TEXT NOT NULL UNIQUE, pages INTEGER NOT NULL, size INTEGER NOT NULL,
  sha256 TEXT NOT NULL CHECK(length(sha256)=64),
- created_at TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
- review_version INTEGER NOT NULL DEFAULT 0,
- CHECK((revision=1 AND root_id IS NULL) OR (revision>1 AND root_id IS NOT NULL)),
- UNIQUE(root_id,revision));
+ created_at TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0,
+ review_version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE comments(
  id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES documents(id),
  page INTEGER NOT NULL CHECK(page>=0), x REAL, y REAL, body TEXT NOT NULL,
@@ -51,13 +47,13 @@ CREATE TABLE login_attempts(
 -- Explicit, transactional purges are the only exception to append-only history.
 CREATE TABLE purge_guard(id INTEGER PRIMARY KEY CHECK(id=1));
 CREATE TABLE pending_file_deletions(storage TEXT PRIMARY KEY);
-CREATE TRIGGER documents_immutable BEFORE UPDATE OF root_id,revision,storage,pages,size,sha256,created_at ON documents BEGIN SELECT RAISE(ABORT,'immutable PDF revision'); END;
+CREATE TRIGGER documents_immutable BEFORE UPDATE OF storage,pages,size,sha256,created_at ON documents BEGIN SELECT RAISE(ABORT,'immutable PDF'); END;
 CREATE TRIGGER comments_identity_immutable BEFORE UPDATE OF document_id,page,x,y,author,role,owner_hash,created_at ON comments BEGIN SELECT RAISE(ABORT,'immutable comment identity'); END;
 CREATE TRIGGER decisions_no_update BEFORE UPDATE ON decisions BEGIN SELECT RAISE(ABORT,'immutable decision'); END;
 CREATE TRIGGER decisions_no_delete BEFORE DELETE ON decisions WHEN NOT EXISTS(SELECT 1 FROM purge_guard) BEGIN SELECT RAISE(ABORT,'immutable decision'); END;
 CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'immutable audit'); END;
 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit WHEN NOT EXISTS(SELECT 1 FROM purge_guard) BEGIN SELECT RAISE(ABORT,'immutable audit'); END;
-CREATE TRIGGER documents_no_delete BEFORE DELETE ON documents WHEN NOT EXISTS(SELECT 1 FROM purge_guard) BEGIN SELECT RAISE(ABORT,'immutable PDF revision'); END;
+CREATE TRIGGER documents_no_delete BEFORE DELETE ON documents WHEN NOT EXISTS(SELECT 1 FROM purge_guard) BEGIN SELECT RAISE(ABORT,'immutable PDF'); END;
 CREATE INDEX idx_phases_project ON phases(project_id,position);
 CREATE INDEX idx_documents_phase ON documents(phase_id);
 CREATE INDEX idx_comments_document ON comments(document_id,id);

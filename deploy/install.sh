@@ -74,7 +74,7 @@ while true; do
  url=$(prompt 'URL publique (HTTPS, ou HTTP en local)' "$url_default")
  url=${url%/}
  if valid_url "$url"; then break; fi
- echo "URL invalide. Indiquez une origine HTTPS comme https://vali.dahdahstudio.com ou une adresse HTTP locale."
+ echo "URL invalide. Indiquez une origine HTTPS comme https://validation.example.com ou une adresse HTTP locale."
 done
 secure=0; [[ "$url" != https://* ]] || secure=1
 while true; do

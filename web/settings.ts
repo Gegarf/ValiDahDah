@@ -13,6 +13,8 @@ import {
   modal,
   portalName,
   setPortalName,
+  setStudioName,
+  studioName,
   shell,
   state,
   textarea,
@@ -138,7 +140,7 @@ async function emailTemplatesModal() {
   modal(
     "Modèles d’e-mails",
     form(
-      "<p>Variables disponibles : {portail}, {projet}, {document}, {lien}. Le lien est obligatoire dans chaque message.</p>" +
+      "<p>Variables disponibles : {portail}, {organisation}, {projet}, {document}, {lien}. Le lien est obligatoire dans chaque message.</p>" +
         field(
           "document_subject",
           "Nouveau document — objet",
@@ -163,13 +165,31 @@ async function emailTemplatesModal() {
 }
 
 async function notifyModal(id: number) {
+  const token = state.renderToken;
+  const endpoint = "/documents/" + id + "/email-preview";
+  type MailPreview = {
+    subject: string;
+    body: string;
+    kind: string;
+    email: string;
+  };
+  const initial = await api<MailPreview>(endpoint);
+  if (token !== state.renderToken) return;
+  const previewHTML = (mail: MailPreview) =>
+    "<strong>" +
+    es(mail.subject) +
+    '</strong><p style="white-space:pre-wrap">' +
+    es(mail.body) +
+    "</p>";
   modal(
     "Envoyer un e-mail au client",
     form(
       "<p>Destinataire : <strong>" +
-        es(state.project?.email || "") +
+        es(initial.email) +
         "</strong></p>" +
-        '<label>Modèle<select name="kind"><option value="document">Nouveau document</option><option value="reminder">Relance de relecture</option></select></label><div class="info" id="mailPreview" aria-live="polite">Chargement de l’aperçu…</div>',
+        '<label>Modèle<select name="kind"><option value="document">Nouveau document</option><option value="reminder">Relance de relecture</option></select></label><div class="info" id="mailPreview" aria-live="polite">' +
+        previewHTML(initial) +
+        "</div>",
       "Envoyer",
     ),
     async (data) => {
@@ -183,50 +203,51 @@ async function notifyModal(id: number) {
   const select = dialog.querySelector<HTMLSelectElement>(
     'select[name="kind"]',
   )!;
+  select.value = initial.kind;
   const preview = $("#mailPreview");
   const submit = dialog.querySelector<HTMLButtonElement>(
     'button[type="submit"]',
   )!;
+  let requestID = 0;
   const refresh = async () => {
+    const request = ++requestID;
     const kind = select.value;
     submit.disabled = true;
     try {
-      const result = await api<{ subject: string; body: string }>(
-        "/documents/" + id + "/email-preview?kind=" + kind,
-      );
-      if (select.value === kind) {
-        preview.innerHTML =
-          "<strong>" +
-          es(result.subject) +
-          '</strong><p style="white-space:pre-wrap">' +
-          es(result.body) +
-          "</p>";
+      const result = await api<MailPreview>(endpoint + "?kind=" + kind);
+      if (request === requestID && select.isConnected && dialog.open) {
+        preview.innerHTML = previewHTML(result);
         submit.disabled = false;
       }
     } catch (e) {
-      preview.textContent = (e as Error).message;
+      if (request === requestID && select.isConnected && dialog.open)
+        preview.textContent = (e as Error).message;
     }
   };
   select.onchange = () => void refresh();
-  await refresh();
 }
 
 async function settings() {
   closePDF();
+  const token = state.renderToken;
   const s = await api<Settings>("/settings");
+  if (token !== state.renderToken) return;
   setPortalName(s.portal_name);
-  document.title = portalName + " — DahDah Studio";
+  setStudioName(s.studio_name);
+  document.title = portalName + " — " + studioName;
   shell(
     '<div class="page-head"><div><h1>Paramètres du serveur</h1><p>Configuration de votre portail ' +
       es(portalName) +
       ".</p></div>" +
-      btn("settings", "Actualiser", "refresh") +
       '</div><div class="settings-block"><section class="details"><div class="row">' +
       icon("edit") +
-      '<h2>Identité du portail</h2></div><div class="rule"></div><p><strong>' +
+      '<h2>Identité du portail</h2></div><div class="rule"></div><div class="identity-summary"><img class="studio-logo" src="/logo" alt="Logo de l’organisation"><dl><dt>Nom du portail</dt><dd>' +
       es(portalName) +
-      '</strong></p><p class="muted" style="margin:8px 0 14px">Nom affiché au studio et aux clients.</p>' +
-      btn("portal-name", "Modifier le nom du portail", "edit") +
+      "</dd><dt>Organisation</dt><dd>" +
+      es(studioName) +
+      '</dd></dl></div><div class="row">' +
+      btn("identity", "Modifier l’identité", "edit") +
+      "</div>" +
       '</section><section class="details"><div class="row">' +
       icon("lock") +
       '<h2>Compte administrateur</h2></div><div class="rule"></div>' +
@@ -319,19 +340,42 @@ function smtpTestModal() {
   );
 }
 
-function changePortalName() {
+function changeIdentity() {
   modal(
-    "Modifier le nom du portail",
+    "Identité du portail",
     form(
-      field("name", "Nom du logiciel", portalName, 'required maxlength="80"') +
-        "<small>Ce nom apparaîtra sur les écrans, dans le titre du navigateur et les notifications.</small>",
-      "Enregistrer le nom",
+      field(
+        "portal_name",
+        "Nom du portail",
+        portalName,
+        'required maxlength="80"',
+      ) +
+        field(
+          "studio_name",
+          "Nom de l’organisation",
+          studioName,
+          'required maxlength="160"',
+        ) +
+        '<div class="identity-current"><small>Logo actuel</small><img class="studio-logo" src="/logo" alt="Logo actuel"></div><label>Nouveau logo (PNG ou JPEG, 700 Ko maximum)<input type="file" name="logo" accept="image/png,image/jpeg"></label><label class="check"><input type="checkbox" name="reset">Rétablir le logo par défaut</label>',
     ),
     async (data) => {
-      await api("/settings/name", "PATCH", { name: data.get("name") });
+      const file = data.get("logo");
+      const payload: Record<string, string> = {
+        portal_name: String(data.get("portal_name")),
+        studio_name: String(data.get("studio_name")),
+      };
+      if (data.has("reset")) payload.logo = "";
+      else if (file instanceof File && file.size) {
+        if (file.size > 700 * 1024) throw Error("Logo limité à 700 Ko.");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let binary = "";
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        payload.logo = btoa(binary);
+      }
+      await api("/settings/identity", "PATCH", payload);
       dialog.close();
       await settings();
-      toast("Nom du portail enregistré.");
+      toast("Identité enregistrée.");
     },
   );
 }
@@ -340,8 +384,11 @@ async function refreshUpdatePanel() {
   if (state.view !== "settings") return;
   try {
     const s = await api<Settings>("/settings");
-    if (state.view === "settings" && $("#updatePanel"))
-      $("#updatePanel").innerHTML = updatePanel(s);
+    const panel = $("#updatePanel");
+    if (state.view === "settings" && panel) {
+      const html = updatePanel(s);
+      if (panel.innerHTML !== html) panel.innerHTML = html;
+    }
   } catch (e) {
     if ((e as { status?: number }).status === 401) {
       endSession();
@@ -351,7 +398,7 @@ async function refreshUpdatePanel() {
 
 export {
   changeAdminPassword,
-  changePortalName,
+  changeIdentity,
   emailTemplatesModal,
   notifyModal,
   refreshUpdatePanel,

@@ -1,5 +1,35 @@
 # Historique
 
+## 0.8.4 — Reprise de la lecture
+
+- Mémorisation locale de la dernière page consultée et du niveau de zoom pour chaque PDF, côté studio et client.
+
+## 0.8.3 — Validation définitive
+
+- Suppression du déverrouillage des documents. Les commentaires restent verrouillés après validation client puis administrateur.
+- Requêtes de projet regroupées, calcul des empreintes PDF pendant la lecture et aperçu d’e-mail chargé en une seule requête.
+
+## 0.8.2 — Verrouillage et actualisation
+
+- Accès client confirmé dans des fenêtres intégrées et création de projet simplifiée.
+- Commentaires verrouillés pour les deux parties après validation administrateur, réouverture depuis les paramètres du document.
+- Actualisation automatique des projets, de la discussion, des notifications et des mises à jour.
+
+## 0.8.1 — Ergonomie de la relecture
+
+- Validation du retour client unique, contrôlée côté serveur.
+- Déplacement libre du repère avant envoi du commentaire.
+- Actions des PDF simplifiées et formulaire d’identité unifié.
+
+## 0.8.0 — Identité et validation définitive
+
+- Identité personnalisable (organisation et logo).
+- Projets sans phases initiales, client identifié par son e-mail.
+- PDF individuels de 50 Mo, titre obligatoire, suppression définitive et simplification des documents.
+- Validation client irréversible et verrouillage des commentaires.
+- Partage réutilisable, relance automatique du modèle après un envoi et historique des e-mails.
+- Nouveau schéma SQLite 11, sans reprise des prototypes.
+
 ## 0.7.0 — Installation, relecture et fiabilité
 - Installation en une commande depuis la dernière GitHub Release stable (SHA-256), configuration serveur interactive et unifiée, réédition des paramètres à chaque relance.
 - Initialisation unique du mot de passe administrateur depuis le navigateur et restauration serveur vérifiée.

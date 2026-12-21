@@ -25,7 +25,7 @@ import (
 var schema string
 
 const databaseName = "validahdah-go.sqlite3"
-const schemaVersion = 10
+const schemaVersion = 11
 
 type Row map[string]any
 
@@ -60,21 +60,21 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 func digest(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
-func list(q Store, query string, args ...any) []Row {
+func queryRows(q Store, firstOnly bool, query string, args ...any) []Row {
 	rows, err := q.Query(query, args...)
 	must(err)
 	defer rows.Close()
 	cols, err := rows.Columns()
 	must(err)
 	out := make([]Row, 0)
+	values := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range values {
+		ptrs[i] = &values[i]
+	}
 	for rows.Next() {
-		values := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range values {
-			ptrs[i] = &values[i]
-		}
 		must(rows.Scan(ptrs...))
-		r := Row{}
+		r := make(Row, len(cols))
 		for i, col := range cols {
 			v := values[i]
 			if b, ok := v.([]byte); ok {
@@ -83,12 +83,18 @@ func list(q Store, query string, args ...any) []Row {
 			r[col] = v
 		}
 		out = append(out, r)
+		if firstOnly {
+			break
+		}
 	}
 	must(rows.Err())
 	return out
 }
+func list(q Store, query string, args ...any) []Row {
+	return queryRows(q, false, query, args...)
+}
 func first(q Store, query string, args ...any) Row {
-	rows := list(q, query, args...)
+	rows := queryRows(q, true, query, args...)
 	if len(rows) == 0 {
 		return nil
 	}
@@ -164,16 +170,6 @@ func integer(v any, min, max int64) int64 {
 		bad("Nombre invalide.")
 	}
 	return int64(n)
-}
-func boolean(v any) int64 {
-	b, ok := v.(bool)
-	if !ok {
-		bad("Valeur booléenne invalide.")
-	}
-	if b {
-		return 1
-	}
-	return 0
 }
 func email(v any) string {
 	s := clean(v, 254)

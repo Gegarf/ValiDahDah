@@ -1,5 +1,4 @@
 import type {
-  Audit,
   Created,
   Notification,
   Phase,
@@ -29,7 +28,6 @@ import {
   previewing,
   shell,
   state,
-  textarea,
   toast,
 } from "./core";
 import { closePDF, openDoc } from "./viewer";
@@ -66,13 +64,8 @@ async function refreshReviewAlerts() {
             "review-alert-button",
           )
         : "";
-    if (changed && state.view === "dashboard" && $("#projectsList")) {
-      const current = await api<ProjectSummary[]>("/projects");
-      if (state.auth === session && state.view === "dashboard") {
-        state.projects = current;
-        renderProjects($("#projectSearch").value);
-      }
-    }
+    if (changed && state.view === "dashboard" && $("#projectsList"))
+      renderProjects($("#projectSearch").value);
   } catch {
   } finally {
     reviewPoll = false;
@@ -90,10 +83,8 @@ function reviewAlertsModal() {
             es(r.project_name) +
             "</strong><p>" +
             es(r.document_name) +
-            " · R" +
-            String(r.revision).padStart(2, "0") +
             "</p><small>" +
-            es(r.client_name) +
+            es(r.client_email) +
             " · " +
             date(r.submitted_at) +
             '</small><div class="row">' +
@@ -113,35 +104,16 @@ function reviewAlertsModal() {
 
 async function dashboard() {
   closePDF();
-  state.projects = await api<ProjectSummary[]>("/projects");
-  let active = state.projects.filter((p) => !p.archived);
+  const token = state.renderToken;
+  const projects = await api<ProjectSummary[]>("/projects");
+  if (token !== state.renderToken) return;
+  state.projects = projects;
   let content =
     '<div class="page-head"><div><h1>Vos projets</h1><p>Organisez les échanges et les validations de chaque projet.</p></div>' +
     btn("new-project", "Nouveau projet", "plus", "primary") +
-    '</div><div class="metrics">' +
-    (
-      [
-        ["Projets actifs", active.length, "folder"],
-        [
-          "Documents partagés",
-          active.reduce((a, p) => a + p.documents, 0),
-          "file",
-        ],
-        ["Remarques", active.reduce((a, p) => a + p.comments, 0), "message"],
-      ] as [string, number, string][]
-    )
-      .map(
-        ([label, n, ic]) =>
-          '<div class="metric"><div class="row">' +
-          icon(ic) +
-          "<small>" +
-          label +
-          '</small></div><div class="num">' +
-          n +
-          "</div></div>",
-      )
-      .join("") +
-    '</div><div class="section-head"><h2>Tous les projets</h2><div class="row"><select id="projectFilter" aria-label="Filtrer les projets"><option value="all">Tous</option><option value="studio">À traiter par le studio</option><option value="client">En attente du client</option><option value="active">Actifs</option><option value="archived">Archives</option></select><div class="search">' +
+    '</div><div class="metrics" id="projectMetrics">' +
+    dashboardMetrics() +
+    '</div><div class="section-head"><h2>Tous les projets</h2><div class="row"><select id="projectFilter" aria-label="Filtrer les projets"><option value="all">Tous</option><option value="studio">Retour client</option><option value="client">En attente du client</option></select><div class="search">' +
     icon("search") +
     '<input id="projectSearch" placeholder="Rechercher un projet" aria-label="Rechercher"></div></div></div><div id="projectsList"></div>';
   shell(content, "<strong>Projets</strong>", "dashboard");
@@ -152,20 +124,81 @@ async function dashboard() {
     renderProjects($("#projectSearch").value);
 }
 
+function dashboardMetrics() {
+  const projects = state.projects;
+  return (
+    [
+      ["Projets", projects.length, "folder"],
+      [
+        "Documents partagés",
+        projects.reduce((total, p) => total + p.documents, 0),
+        "file",
+      ],
+      [
+        "Remarques",
+        projects.reduce((total, p) => total + p.comments, 0),
+        "message",
+      ],
+    ] as const
+  )
+    .map(
+      ([label, total, symbol]) =>
+        '<div class="metric"><div class="row">' +
+        icon(symbol) +
+        "<small>" +
+        label +
+        '</small></div><div class="num">' +
+        total +
+        "</div></div>",
+    )
+    .join("");
+}
+
+async function refreshProjectView() {
+  if (dialog.open || $(".phase.dragging")) return;
+  const session = state.auth;
+  const view = state.view;
+  if (view === "dashboard") {
+    const previous = state.projects;
+    const projects = await api<ProjectSummary[]>("/projects");
+    if (
+      state.auth !== session ||
+      state.view !== view ||
+      state.projects !== previous ||
+      dialog.open
+    )
+      return;
+    if (JSON.stringify(projects) === JSON.stringify(previous)) return;
+    state.projects = projects;
+    $("#projectMetrics").innerHTML = dashboardMetrics();
+    renderProjects($("#projectSearch").value);
+  } else if (view === "project" && state.project) {
+    const previous = state.project;
+    const project = await api<Project>("/projects/" + previous.id);
+    if (
+      state.auth !== session ||
+      state.view !== view ||
+      state.project !== previous ||
+      dialog.open ||
+      $(".phase.dragging")
+    )
+      return;
+    if (JSON.stringify(project) === JSON.stringify(previous)) return;
+    state.project = project;
+    renderProject();
+  }
+}
+
 function renderProjects(q = "") {
   const filter = ($("#projectFilter") as HTMLSelectElement)?.value || "all";
   let projects = state.projects.filter((p) => {
-    if (!(p.name + " " + p.client).toLowerCase().includes(q.toLowerCase()))
+    if (!(p.name + " " + p.email).toLowerCase().includes(q.toLowerCase()))
       return false;
     switch (filter) {
       case "studio":
         return reviewAlerts.some((r) => r.project_id === p.id);
       case "client":
         return p.awaiting_client > 0;
-      case "active":
-        return !p.archived;
-      case "archived":
-        return !!p.archived;
       default:
         return true;
     }
@@ -182,7 +215,6 @@ function renderProjects(q = "") {
             '</span><div class="geometry"></div></div><div class="proj-body"><div class="spread"><h3>' +
             es(p.name) +
             "</h3>" +
-            (p.archived ? pill("archived") : "") +
             (reviewAlerts.some((r) => r.project_id === p.id)
               ? '<span class="review-project-badge">' +
                 icon("bell") +
@@ -194,7 +226,7 @@ function renderProjects(q = "") {
                 "</span>"
               : "") +
             '</div><p class="muted">' +
-            es(p.client) +
+            es(p.email) +
             '</p><div class="proj-stats"><span>' +
             count(p.phases, "phase") +
             "</span><span>" +
@@ -218,7 +250,10 @@ function renderProjects(q = "") {
 
 async function openProject(id: number) {
   closePDF();
-  state.project = await api<Project>("/projects/" + id);
+  const token = state.renderToken;
+  const project = await api<Project>("/projects/" + id);
+  if (token !== state.renderToken) return;
+  state.project = project;
   if (!isAdmin() && clientPage())
     history.replaceState(
       null,
@@ -231,60 +266,37 @@ async function openProject(id: number) {
 function renderProject() {
   const p = state.project!,
     admin = isAdmin(),
-    phases = p.phases.filter((f) => !f.archived);
-  const docs = phases.reduce(
-    (total, f) => total + f.documents.filter((d) => !d.archived).length,
-    0,
-  );
+    phases = p.phases;
+  const docs = phases.reduce((total, f) => total + f.documents.length, 0);
   let content =
-    '<div class="page-head"><div><div class="eyebrow">' +
-    (p.archived ? "Projet archivé" : "Projet") +
-    "</div><h1>" +
+    '<div class="page-head"><div><div class="eyebrow">Projet</div><h1>' +
     es(p.name) +
     "</h1><p>" +
-    es(p.client) +
+    es(p.email) +
     " · " +
     count(docs, "document") +
     "</p>" +
-    (p.description ? "<p>" + es(p.description) + "</p>" : "") +
     (admin
       ? "<p>" +
-        (p.access_enabled && !p.archived
-          ? "Accès client actif"
-          : "Accès client coupé") +
+        (p.access_enabled ? "Accès client actif" : "Accès client verrouillé") +
         "</p>"
       : "") +
     '</div><div class="row">' +
     (admin
-      ? (!p.archived && p.access_enabled
-          ? btn(
-              "share",
-              "Créer un lien de partage",
-              "link",
-              "",
-              'title="Les liens existants restent valides"',
-            ) +
-            '<a class="btn" target="_blank" rel="noopener" href="/projet?preview=' +
+      ? btn(
+          "share",
+          p.access_enabled
+            ? "Voir le lien de partage"
+            : "Créer un lien de partage",
+          "link",
+        ) +
+        (p.access_enabled
+          ? '<a class="btn" target="_blank" rel="noopener" href="/projet?preview=' +
             p.id +
             '">' +
             icon("eye") +
             " Aperçu client</a>" +
-            btn(
-              "revoke-access",
-              "Couper l’accès",
-              "lock",
-              "",
-              'title="Invalider tous les liens et sessions du client"',
-            )
-          : "") +
-        (!p.archived
-          ? btn(
-              "regenerate-link",
-              "Régénérer le lien",
-              "refresh",
-              "",
-              'title="Invalider les anciens liens et créer un nouveau lien"',
-            )
+            btn("revoke-access", "Verrouiller l’accès", "lock")
           : "") +
         btn("project-edit", "Paramètres", "settings")
       : "") +
@@ -292,8 +304,7 @@ function renderProject() {
     (admin ? "Phases du projet" : "Documents partagés") +
     '</h2><div class="row">' +
     (admin
-      ? btn("history", "Historique", "clock") +
-        btn("project-mail", "Envois d’e-mails", "mail") +
+      ? btn("project-mail", "Envois d’e-mails", "mail") +
         '<a class="btn" href="/api/projects/' +
         p.id +
         '/export" download>' +
@@ -309,7 +320,7 @@ function renderProject() {
           admin
             ? "Ajoutez une phase pour organiser vos documents."
             : "Les nouveaux documents à relire apparaîtront ici.",
-          admin ? btn("new-phase", "Ajouter une phase", "plus", "primary") : "",
+          "",
           "folder",
         )) +
     "</div>";
@@ -323,7 +334,7 @@ function renderProject() {
       "</strong>",
     "project",
   );
-  if (admin && !p.archived) {
+  if (admin) {
     for (const phase of document.querySelectorAll<HTMLElement>(
       ".phase[data-phase-id]",
     )) {
@@ -340,11 +351,7 @@ function renderProject() {
         event.preventDefault();
         phase.classList.remove("dragging");
         if (event.dataTransfer?.files.length)
-          uploadModal(
-            Number(phase.dataset.phaseId),
-            false,
-            event.dataTransfer.files,
-          );
+          uploadModal(Number(phase.dataset.phaseId), event.dataTransfer.files);
       };
     }
   }
@@ -360,18 +367,16 @@ function phaseHTML(f: Phase) {
     es(f.name) +
     " " +
     "</h3><small>" +
-    count(f.documents.filter((d) => !d.archived).length, "document") +
+    count(f.documents.length, "document") +
     "</small></div>" +
     (isAdmin()
-      ? (!f.archived && !state.project!.archived
-          ? btn(
-              "upload",
-              "Ajouter un PDF",
-              "upload",
-              "small",
-              'data-id="' + f.id + '"',
-            )
-          : "") +
+      ? btn(
+          "upload",
+          "Ajouter un PDF",
+          "upload",
+          "small",
+          'data-id="' + f.id + '"',
+        ) +
         btn(
           "phase-edit",
           "",
@@ -386,7 +391,6 @@ function phaseHTML(f: Phase) {
     (f.documents.length
       ? '<div class="doc-list">' +
         f.documents
-          .filter((d) => !d.superseded)
           .map(
             (d) =>
               '<div class="doc-row" role="button" tabindex="0" data-action="open-doc" data-id="' +
@@ -395,8 +399,6 @@ function phaseHTML(f: Phase) {
               icon("file") +
               '</div><div class="doc-info"><strong>' +
               es(d.name) +
-              " · R" +
-              String(d.revision).padStart(2, "0") +
               "</strong><small>" +
               count(d.pages, "page") +
               " · " +
@@ -404,13 +406,9 @@ function phaseHTML(f: Phase) {
               " · " +
               count(d.comments, "remarque") +
               "</small></div>" +
-              pill(d.archived && !d.superseded ? "archived" : d.status) +
+              pill(d.status) +
               (d.locked ? pill("locked") : "") +
-              (isAdmin() &&
-              !d.archived &&
-              !f.archived &&
-              !state.project!.archived &&
-              state.project!.access_enabled
+              (isAdmin() && state.project!.access_enabled
                 ? btn(
                     "notify-client",
                     "E-mail",
@@ -419,7 +417,17 @@ function phaseHTML(f: Phase) {
                     'data-id="' + d.id + '"',
                   )
                 : "") +
-              icon("chevron") +
+              (isAdmin()
+                ? btn(
+                    "doc-edit",
+                    "",
+                    "edit",
+                    "icon",
+                    'data-id="' +
+                      d.id +
+                      '" title="Modifier le document" aria-label="Modifier le document"',
+                  )
+                : "") +
               "</div>",
           )
           .join("") +
@@ -430,7 +438,6 @@ function phaseHTML(f: Phase) {
 }
 
 async function newProject() {
-  const templates = await api<string[]>("/phase-templates");
   modal(
     "Créer un projet",
     form(
@@ -439,32 +446,14 @@ async function newProject() {
         "Nom du projet",
         "",
         'required maxlength="160" placeholder="Ex. Appartement Wilson"',
-      ) +
-        field("client", "Nom du client", "", 'required maxlength="160"') +
-        field("email", "E-mail du client", "", 'required type="email"') +
-        '<fieldset class="phase-choices"><legend>Phases du projet</legend>' +
-        templates
-          .map(
-            (name) =>
-              '<label class="check"><input type="checkbox" name="phases" value="' +
-              es(name) +
-              '" checked>' +
-              es(name) +
-              "</label>",
-          )
-          .join("") +
-        "</fieldset><details><summary>Description (facultative)</summary>" +
-        textarea("description", "Description") +
-        "</details>",
+      ) + field("email", "E-mail du client", "", 'required type="email"'),
       "Créer le projet",
     ),
     async (f) => {
       let v: Record<string, unknown> = Object.fromEntries(f);
-      v.phases = f.getAll("phases");
-      let r = await api<{ id: number; link: string }>("/projects", "POST", v);
+      let r = await api<Created>("/projects", "POST", v);
       dialog.close();
       await openProject(r.id);
-      shareProject(r);
     },
   );
 }
@@ -472,10 +461,11 @@ async function newProject() {
 function shareProject(access: { link: string }) {
   modal(
     "Partager le projet",
-    '<div class="stack"><p>Ce lien privé reste valable jusqu’à ce que vous coupiez ou régénériez l’accès.</p><div class="eyebrow">Lien client</div><div class="linkbox" id="shareUrl">' +
+    '<div class="stack"><p>Ce lien privé reste valable jusqu’à ce que vous verrouilliez ou régénériez l’accès.</p><div class="eyebrow">Lien client</div><div class="linkbox" id="shareUrl">' +
       es(access.link) +
       "</div>" +
       btn("copy-link", "Copier le lien", "copy", "primary") +
+      btn("regenerate-link", "Régénérer le lien", "refresh") +
       "</div>",
   );
 }
@@ -486,17 +476,11 @@ function projectEdit() {
     "Paramètres du projet",
     form(
       field("name", "Nom du projet", p.name, "required") +
-        field("client", "Nom du client", p.client, "required") +
         field("email", "E-mail du client", p.email, 'required type="email"') +
-        textarea("description", "Description", p.description) +
-        '<label class="check"><input type="checkbox" name="archived" ' +
-        (p.archived ? "checked" : "") +
-        "> Archiver le projet (accès client désactivé)</label>" +
         btn("delete-project", "Supprimer le projet", "trash", "danger"),
     ),
     async (f) => {
       let v: Record<string, unknown> = Object.fromEntries(f);
-      v.archived = f.has("archived");
       await api("/projects/" + p.id, "PATCH", v);
       dialog.close();
       await openProject(p.id);
@@ -505,34 +489,43 @@ function projectEdit() {
   );
 }
 
-async function manageClientAccess(
-  regenerate: boolean,
-  button: HTMLElement & { disabled?: boolean },
-) {
+function manageClientAccess(regenerate: boolean) {
   const p = state.project!;
-  if (
-    !confirm(
-      regenerate
-        ? "Régénérer le lien ? Tous les anciens liens et les sessions du client seront immédiatement invalidés."
-        : "Couper l’accès au projet ? Tous les liens et les sessions du client seront immédiatement invalidés. Pour rétablir son accès, vous devrez régénérer un lien.",
-    )
-  )
-    return;
-  button.disabled = true;
-  try {
-    const result = await api<{ link: string }>(
-      "/projects/" +
-        p.id +
-        (regenerate ? "/regenerate-link" : "/revoke-access"),
-      "POST",
-      {},
-    );
-    await openProject(p.id);
-    if (regenerate) shareProject(result);
-    else toast("Accès client coupé.");
-  } finally {
-    button.disabled = false;
-  }
+  const title = regenerate
+    ? "Régénérer le lien de partage"
+    : "Verrouiller l’accès client";
+  modal(
+    title,
+    form(
+      '<div class="access-warning"><div class="access-warning-icon">' +
+        icon(regenerate ? "refresh" : "lock") +
+        "</div><div><strong>" +
+        es(p.name) +
+        "</strong><p>" +
+        es(p.email) +
+        '</p></div></div><div class="warning"><strong>Tous les liens et sessions du client seront immédiatement invalidés.</strong><p>' +
+        (regenerate
+          ? "Un nouveau lien privé sera créé. Vous pourrez le transmettre au client."
+          : "Le client perdra l’accès à son projet. Pour le rétablir, créez un nouveau lien de partage.") +
+        "</p></div>",
+      regenerate ? "Régénérer le lien" : "Verrouiller l’accès",
+    ),
+    async () => {
+      const result = await api<{ link: string }>(
+        "/projects/" +
+          p.id +
+          (regenerate ? "/regenerate-link" : "/revoke-access"),
+        "POST",
+        {},
+      );
+      dialog.close();
+      await openProject(p.id);
+      if (regenerate) shareProject(result);
+      else toast("Accès client verrouillé.");
+    },
+  );
+  const submit = dialog.querySelector<HTMLButtonElement>('[type="submit"]')!;
+  submit.classList.add("warning-submit");
 }
 
 async function phaseModal(id?: number) {
@@ -575,12 +568,9 @@ async function phaseModal(id?: number) {
     );
     return;
   }
-  const available = [
-    ...new Set([
-      ...templates,
-      ...p.phases.filter((f) => f.archived).map((f) => f.name),
-    ]),
-  ].filter((name) => !p.phases.some((f) => f.name === name && !f.archived));
+  const available = templates.filter(
+    (name) => !p.phases.some((f) => f.name === name),
+  );
   modal(
     "Ajouter une phase",
     form(
@@ -588,14 +578,7 @@ async function phaseModal(id?: number) {
         available
           .map(
             (name) =>
-              '<option value="' +
-              es(name) +
-              '">' +
-              es(name) +
-              (p.phases.some((f) => f.name === name && f.archived)
-                ? " (rétablir)"
-                : "") +
-              "</option>",
+              '<option value="' + es(name) + '">' + es(name) + "</option>",
           )
           .join("") +
         '<option value="">Autre phase</option></select></label>' +
@@ -629,117 +612,58 @@ async function phaseModal(id?: number) {
   update();
 }
 
-function uploadModal(id: number, revision = false, dropped?: FileList) {
-  let f = state.project!.phases.find((f) => f.id === id);
+function uploadModal(id: number, dropped?: FileList) {
+  const phase = state.project!.phases.find((f) => f.id === id);
   modal(
-    revision ? "Déposer une nouvelle révision" : "Ajouter un document",
+    "Ajouter un document",
     form(
-      (revision
-        ? "<p>La révision précédente de « " +
-          es(state.doc!.name) +
-          " » sera archivée avec ses remarques et décisions.</p>"
-        : '<p class="muted">Phase : ' +
-          es(f?.name) +
-          "</p>" +
-          field(
-            "title",
-            "Titre du document (facultatif)",
-            "",
-            'maxlength="180" placeholder="Ex. Plans et intentions"',
-          )) +
-        '<label class="upload-zone">Déposer ou sélectionner ' +
-        (revision ? "un PDF" : "des PDF") +
-        '<input type="file" name="file" accept="application/pdf,.pdf" required ' +
-        (revision ? "" : "multiple") +
-        '></label><small>100 Mo maximum par PDF. Pour plusieurs fichiers, chaque titre est repris du nom du fichier.</small><progress id="uploadProgress" max="100" value="0" hidden></progress><div id="uploadStatus" role="status"></div><div class="info">' +
-        icon("mail") +
-        " Vous pourrez prévenir le client depuis le document.</div>",
+      '<p class="muted">Phase : ' +
+        es(phase?.name) +
+        "</p>" +
+        field("title", "Titre du document", "", 'required maxlength="180"') +
+        '<label class="upload-zone">Déposer ou sélectionner un PDF<input type="file" name="file" accept="application/pdf,.pdf" required></label><small>50 Mo maximum.</small><progress id="uploadProgress" max="100" value="0" hidden></progress>',
       "Téléverser le PDF",
     ),
-    async (d, f) => {
-      const input = f.querySelector<HTMLInputElement>("input[name=file]")!;
-      const files = Array.from(input.files || []);
-      if (
-        !files.length ||
-        (revision && files.length !== 1) ||
-        files.some((file) => !file.size || file.size > 100 * 1024 * 1024)
-      )
-        throw Error("Sélectionnez des PDF de 100 Mo maximum chacun.");
+    async (data) => {
+      const file = data.get("file");
+      if (!(file instanceof File) || !file.size || file.size > 50 * 1024 * 1024)
+        throw Error("Sélectionnez un PDF de 50 Mo maximum.");
       const progress = $("#uploadProgress") as HTMLProgressElement;
-      const status = $("#uploadStatus");
-      const submit = f.querySelector<HTMLButtonElement>("[type=submit]")!;
-      const created: Created[] = [];
-      const closeButtons = dialog.querySelectorAll<HTMLButtonElement>(
-        'button[data-action="close-dialog"]',
-      );
+      const buttons = dialog.querySelectorAll<HTMLButtonElement>("button");
       const preventClose = (event: Event) => event.preventDefault();
-      closeButtons.forEach((button) => {
-        button.disabled = true;
-      });
+      buttons.forEach((b) => (b.disabled = true));
       dialog.addEventListener("cancel", preventClose);
       progress.hidden = false;
-      input.disabled = true;
-      submit.textContent = "Téléversement…";
       try {
-        for (const [index, file] of files.entries()) {
-          const payload = new FormData();
-          payload.append("file", file);
-          if (!revision && files.length === 1)
-            payload.append("title", String(d.get("title") || ""));
-          status.textContent =
-            index + 1 + "/" + files.length + " — " + file.name;
-          const result = await uploadPDF(
-            revision
-              ? "/documents/" + id + "/revisions"
-              : "/phases/" + id + "/documents",
-            payload,
-            (percent) => {
-              progress.value = ((index + percent / 100) * 100) / files.length;
-            },
-          );
-          created.push(result);
-          // Retrying after a partial failure only uploads the remaining files.
-          const remaining = new DataTransfer();
-          for (const pending of files.slice(index + 1))
-            remaining.items.add(pending);
-          input.files = remaining.files;
-          progress.value = ((index + 1) * 100) / files.length;
-        }
+        const result = await uploadPDF(
+          "/phases/" + id + "/documents",
+          data,
+          (percent) => (progress.value = percent),
+        );
         dialog.close();
         await openProject(state.project!.id);
-        toast(count(created.length, "PDF ajouté", "PDF ajoutés") + ".");
-        if (created.length === 1) await openDoc(created[0].id);
+        toast("PDF ajouté.");
+        await openDoc(result.id);
       } finally {
-        closeButtons.forEach((button) => {
-          button.disabled = false;
-        });
+        buttons.forEach((b) => (b.disabled = false));
         dialog.removeEventListener("cancel", preventClose);
-        input.disabled = false;
-        submit.textContent = "Téléverser le PDF";
-        if (created.length && created.length !== files.length)
-          status.textContent =
-            count(created.length, "PDF ajouté", "PDF ajoutés") +
-            ". Réessayez les fichiers restants.";
       }
     },
   );
+  const input = dialog.querySelector<HTMLInputElement>("input[type=file]")!;
   const zone = dialog.querySelector<HTMLElement>(".upload-zone")!;
-  const input = zone.querySelector<HTMLInputElement>("input")!;
-  if (dropped) input.files = dropped;
-  zone.ondragover = (event) => {
-    event.preventDefault();
-    zone.classList.add("dragging");
-  };
-  zone.ondragleave = () => zone.classList.remove("dragging");
-  zone.ondrop = (event) => {
-    event.preventDefault();
-    zone.classList.remove("dragging");
-    if (input.disabled || !event.dataTransfer?.files.length) return;
-    if (revision && event.dataTransfer.files.length !== 1) {
-      toast("Déposez un seul PDF pour une révision.");
+  function select(files: FileList) {
+    if (files.length !== 1) {
+      toast("Sélectionnez un seul PDF.");
       return;
     }
-    input.files = event.dataTransfer.files;
+    input.files = files;
+  }
+  if (dropped) select(dropped);
+  zone.ondragover = (event) => event.preventDefault();
+  zone.ondrop = (event) => {
+    event.preventDefault();
+    if (event.dataTransfer?.files.length) select(event.dataTransfer.files);
   };
 }
 
@@ -772,29 +696,33 @@ function uploadPDF(
   });
 }
 
-async function auditModal() {
-  let h = await api<Audit[]>("/projects/" + state.project!.id + "/history");
-  modal(
-    "Historique du projet",
-    h.length
-      ? '<div class="stack">' +
-          h
-            .map(
-              (x) =>
-                '<div class="details" style="padding:12px;margin:0"><strong>' +
-                es(x.action) +
-                "</strong><p>" +
-                es(x.detail) +
-                "</p><small>" +
-                es(x.author) +
-                " · " +
-                date(x.created_at) +
-                "</small></div>",
-            )
-            .join("") +
-          "</div>"
-      : '<p class="muted">Aucune action enregistrée.</p>',
-  );
+function notificationHTML(notifications: Notification[]) {
+  return notifications.length
+    ? '<div class="stack">' +
+        notifications
+          .map(
+            (x) =>
+              '<div class="details"><div class="spread"><strong>' +
+              es(x.document_name) +
+              "</strong>" +
+              pill(x.status) +
+              "</div><p>" +
+              (x.kind === "reminder" ? "Relance" : "Nouveau PDF") +
+              " · " +
+              es(x.email) +
+              "</p><small>" +
+              date(x.created_at) +
+              " · " +
+              count(x.attempts, "tentative") +
+              "</small>" +
+              (x.last_error
+                ? '<p class="muted">' + es(x.last_error) + "</p>"
+                : "") +
+              "</div>",
+          )
+          .join("") +
+        "</div>"
+    : '<p class="muted">Aucun e-mail pour ce projet.</p>';
 }
 
 async function projectMailModal() {
@@ -802,47 +730,24 @@ async function projectMailModal() {
   const notifications = await api<Notification[]>(
     "/projects/" + project.id + "/notifications",
   );
+  if (state.project?.id !== project.id || state.view !== "project") return;
   modal(
     "Envois d’e-mails",
-    btn("project-mail", "Actualiser", "refresh", "small") +
-      (notifications.length
-        ? '<div class="stack">' +
-          notifications
-            .map(
-              (x) =>
-                '<div class="details"><div class="spread"><strong>' +
-                es(x.document_name) +
-                "</strong>" +
-                pill(x.status) +
-                "</div><p>" +
-                (x.kind === "reminder" ? "Relance" : "Nouveau PDF") +
-                " · " +
-                es(x.email) +
-                "</p><small>" +
-                date(x.created_at) +
-                " · " +
-                count(x.attempts, "tentative") +
-                "</small>" +
-                (x.last_error
-                  ? '<p class="muted">' + es(x.last_error) + "</p>"
-                  : "") +
-                (x.status !== "sent"
-                  ? '<div class="row">' +
-                    btn(
-                      "retry-mail",
-                      "Relancer",
-                      "refresh",
-                      "small",
-                      'data-id="' + x.id + '"',
-                    ) +
-                    "</div>"
-                  : "") +
-                "</div>",
-            )
-            .join("") +
-          "</div>"
-        : '<p class="muted">Aucun e-mail pour ce projet.</p>'),
+    '<div id="notificationHistory">' +
+      notificationHTML(notifications) +
+      "</div>",
   );
+}
+
+async function refreshProjectMail() {
+  const panel = $("#notificationHistory");
+  if (!dialog.open || !panel || !state.project) return;
+  const notifications = await api<Notification[]>(
+    "/projects/" + state.project.id + "/notifications",
+  );
+  if (!dialog.open || panel !== $("#notificationHistory")) return;
+  const html = notificationHTML(notifications);
+  if (panel.innerHTML !== html) panel.innerHTML = html;
 }
 
 function purgeModal(scope: "project" | "phase" | "document", phaseID?: number) {
@@ -864,12 +769,12 @@ function purgeModal(scope: "project" | "phase" | "document", phaseID?: number) {
         es(project ? p.name : phase ? phase.name : d!.name) +
         "</strong><p>" +
         (project
-          ? "Tous les PDF, révisions, relectures et l’accès client de ce projet seront supprimés."
+          ? "Tous les PDF, relectures et l’accès client de ce projet seront supprimés."
           : phase
             ? empty
               ? "Cette phase sera supprimée du projet."
-              : "La phase, tous ses PDF, révisions, commentaires et validations seront supprimés."
-            : "Toutes les révisions de ce document, leurs PDF, remarques et validations seront supprimés.") +
+              : "La phase, tous ses PDF, commentaires et validations seront supprimés."
+            : "Le PDF, ses remarques et ses validations seront supprimés.") +
         " Cette opération est définitive.</p></div>" +
         (empty
           ? ""
@@ -918,7 +823,6 @@ function purgeModal(scope: "project" | "phase" | "document", phaseID?: number) {
 }
 
 export {
-  auditModal,
   dashboard,
   manageClientAccess,
   newProject,
@@ -928,6 +832,8 @@ export {
   projectMailModal,
   purgeModal,
   refreshReviewAlerts,
+  refreshProjectView,
+  refreshProjectMail,
   renderProject,
   reviewAlertsModal,
   shareProject,

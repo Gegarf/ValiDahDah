@@ -124,13 +124,13 @@ func createAnnotatedPDF(ctx context.Context, dataDir, storage string, remarks, d
 		case "submitted":
 			label = "Retour du client validé"
 		case "acknowledged":
-			label = "Retour du studio"
+			label = "Réponse de " + str(d["author"])
 		}
 		fmt.Fprintf(&conversation, "%s — %s\n%s\n%s\n\n", label, str(d["author"]), str(d["created_at"]), str(d["note"]))
 	}
 	// Place the general discussion on the first page, away from the plan's pins.
 	col := color.NewSimpleColor(0x82917f)
-	ann := model.NewTextAnnotation(annotationRect(attrsFor(1), .03, .03), 0, conversation.String(), "validahdah-"+randomHex(12), "", model.AnnPrint|model.AnnNoZoom|model.AnnNoRotate, &col, "DahDah Studio", nil, nil, "", "Échanges et décisions", 0, 0, 0, false, "Note")
+	ann := model.NewTextAnnotation(annotationRect(attrsFor(1), .03, .03), 0, conversation.String(), "validahdah-"+randomHex(12), "", model.AnnPrint|model.AnnNoZoom|model.AnnNoRotate, &col, "ValiDahDah", nil, nil, "", "Échanges et décisions", 0, 0, 0, false, "Note")
 	annotations[1] = append(annotations[1], ann)
 	added, err := pdfcpu.AddAnnotationsMap(ctx, pdf, annotations, false)
 	must(err)
@@ -149,8 +149,7 @@ func (a *App) annotatedPDF(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		s := a.readSession(r)
-		docAccess(a.db, s, id)
-		doc = one(a.db, "SELECT id,storage,sha256,revision FROM documents WHERE id=?", id)
+		doc = docAccess(a.db, s, id)
 		remarks = documentComments(a.db, id, s, "")
 		decisions = list(a.db, "SELECT * FROM decisions WHERE document_id=? ORDER BY id", id)
 	}()
@@ -172,7 +171,7 @@ func (a *App) annotatedPDF(w http.ResponseWriter, r *http.Request) {
 	createAnnotatedPDF(r.Context(), a.cfg.DataDir, storage, remarks, decisions, file)
 	_, err := file.Seek(0, io.SeekStart)
 	must(err)
-	name := fmt.Sprintf("document-%d-R%02d-annote.pdf", id, num(doc["revision"]))
+	name := fmt.Sprintf("document-%d-annote.pdf", id)
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", "attachment; filename="+name)
 	http.ServeContent(w, r, name, time.Time{}, file)

@@ -1,5 +1,4 @@
 import {
-  auditModal,
   dashboard,
   manageClientAccess,
   newProject,
@@ -9,6 +8,8 @@ import {
   projectMailModal,
   purgeModal,
   refreshReviewAlerts,
+  refreshProjectView,
+  refreshProjectMail,
   renderProject,
   reviewAlertsModal,
   shareProject,
@@ -24,6 +25,8 @@ import {
   dialog,
   endSession,
   icon,
+  es,
+  studioName,
   isAdmin,
   previewProject,
   previewing,
@@ -44,15 +47,15 @@ import {
   renderComments,
   renderPage,
   renderPins,
-  revisionHistory,
   selectComment,
+  setZoom,
   studioReviewModal,
   unsent,
   updateCommentDivider,
 } from "./viewer";
 import {
   changeAdminPassword,
-  changePortalName,
+  changeIdentity,
   emailTemplatesModal,
   notifyModal,
   refreshUpdatePanel,
@@ -68,7 +71,9 @@ function loginPage(initial = false) {
     app.innerHTML =
       '<div class="login"><div class="login-left">' +
       brand() +
-      '<section class="login-form"><div class="eyebrow">Votre espace projet</div><h1>Accès au projet</h1><p>Votre lien a été révoqué ou votre session est terminée. Ouvrez votre lien privé reçu par e-mail ou demandez-en un nouveau au studio.</p></section></div></div>';
+      '<section class="login-form"><div class="eyebrow">Votre espace projet</div><h1>Accès au projet</h1><p>Votre lien a été révoqué ou votre session est terminée. Ouvrez votre lien privé reçu par e-mail ou demandez-en un nouveau à ' +
+      es(studioName) +
+      ".</p></section></div></div>";
     return;
   }
   app.innerHTML =
@@ -77,7 +82,9 @@ function loginPage(initial = false) {
     '<section class="login-form"><div class="eyebrow">' +
     "Espace administration" +
     "</div><h1>" +
-    (initial ? "Configurer le portail." : "Bienvenue au studio.") +
+    (initial
+      ? "Configurer le portail."
+      : "Bienvenue à " + es(studioName) + ".") +
     "</h1><p>" +
     (initial
       ? "Choisissez votre mot de passe administrateur (12 caractères minimum)."
@@ -89,7 +96,9 @@ function loginPage(initial = false) {
     '<div class="error"></div><button class="btn primary" type="submit">' +
     (initial ? "Initialiser le portail " : "Accéder ") +
     icon("chevron") +
-    '</button></form></section><small>© DahDah Studio · Accès réservé</small></div><aside class="login-art"><div class="geometry"></div><div class="art-block"><div class="eyebrow" style="color:#a1732c;margin-bottom:16px">Relecture de projet</div><h2>Chaque détail compte.</h2><p>Un espace dédié aux échanges autour de vos documents, de l’esquisse à la réception.</p></div></aside></div>';
+    "</button></form></section><small>© " +
+    es(studioName) +
+    ' · Accès réservé</small></div><aside class="login-art"><div class="geometry"></div><div class="art-block"><div class="eyebrow" style="color:#a1732c;margin-bottom:16px">Relecture de projet</div><h2>Chaque détail compte.</h2><p>Un espace dédié aux échanges autour de vos documents, de l’esquisse à la réception.</p></div></aside></div>';
   $("#loginForm").onsubmit = async (e) => {
     e.preventDefault();
     let form = e.target as HTMLFormElement,
@@ -147,8 +156,6 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     [
       "open-doc",
       "open-alert-doc",
-      "open-revision",
-      "new-revision",
       "back-project",
       "client-home",
       "logout",
@@ -194,10 +201,10 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       purgeModal("project");
       break;
     case "regenerate-link":
-      await manageClientAccess(true, el);
+      manageClientAccess(true);
       break;
     case "revoke-access":
-      await manageClientAccess(false, el);
+      manageClientAccess(false);
       break;
     case "leave-preview":
       location.href = "/";
@@ -210,7 +217,7 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
         {},
       );
       if (state.project?.id === p.id && state.view === "project") {
-        renderProject();
+        await openProject(p.id);
         shareProject(result);
       }
       break;
@@ -230,21 +237,8 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "upload":
       uploadModal(id);
       break;
-    case "new-revision":
-      uploadModal(state.doc!.id, true);
-      break;
-    case "revision-history":
-      revisionHistory();
-      break;
-    case "open-revision":
-      dialog.close();
-      await openDoc(id);
-      break;
     case "open-doc":
       await openDoc(id);
-      break;
-    case "history":
-      await auditModal();
       break;
     case "close-dialog":
       dialog.close();
@@ -254,11 +248,6 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       break;
     case "project-mail":
       await projectMailModal();
-      break;
-    case "retry-mail":
-      await api("/notifications/" + id + "/retry", "POST", {});
-      await projectMailModal();
-      toast("Notification remise en file.");
       break;
     case "email-templates":
       await emailTemplatesModal();
@@ -275,8 +264,8 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "admin-password":
       changeAdminPassword();
       break;
-    case "portal-name":
-      changePortalName();
+    case "identity":
+      changeIdentity();
       break;
     case "check-update":
       await api("/update/check", "POST", {});
@@ -301,16 +290,13 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       await goPage(state.page + 1);
       break;
     case "zoom-in":
-      state.zoom = Math.min(4, state.zoom + 0.25);
-      await renderPage();
+      await setZoom(state.zoom + 0.25);
       break;
     case "zoom-out":
-      state.zoom = Math.max(0.5, state.zoom - 0.25);
-      await renderPage();
+      await setZoom(state.zoom - 0.25);
       break;
     case "fit":
-      state.zoom = 1;
-      await renderPage();
+      await setZoom(1);
       break;
     case "filter":
       state.filter = el.dataset.filter || "all";
@@ -384,21 +370,8 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       }
       break;
     }
-    case "refresh-doc":
-      await reloadDoc();
-      break;
-    case "lock-doc":
-      await api("/documents/" + state.doc!.id, "PATCH", {
-        locked: !state.doc!.locked,
-        version: state.doc!.version,
-      });
-      await reloadDoc();
-      toast(
-        state.doc!.locked ? "Relecture verrouillée." : "Document déverrouillé.",
-      );
-      break;
     case "doc-edit":
-      documentEdit();
+      await documentEdit(id);
       break;
     case "delete-document":
       purgeModal("document");
@@ -453,20 +426,38 @@ window.addEventListener("resize", () => {
   }, 150);
 });
 
-setInterval(() => {
-  if (state.view === "settings") refreshUpdatePanel();
-  void refreshReviewAlerts();
-}, 5000);
-
-setInterval(() => {
-  if (state.view === "viewer" && !state.draft && !unsent() && !dialog.open)
-    reloadDoc().catch((e) => {
-      if ((e as { status?: number }).status === 401) {
-        endSession();
-        toast("Votre session a expiré. Reconnectez-vous.");
-      } else if ((e as { status?: number }).status === 404 && state.project)
-        openProject(state.project!.id).catch(() => {});
-    });
+let refreshing = false;
+setInterval(async () => {
+  if (refreshing || !state.auth) return;
+  refreshing = true;
+  const session = state.auth;
+  try {
+    await refreshReviewAlerts();
+    if (session !== state.auth) return;
+    if (state.view === "settings") await refreshUpdatePanel();
+    else if (
+      state.view === "viewer" &&
+      !state.draft &&
+      !unsent() &&
+      !dialog.open
+    )
+      await reloadDoc();
+    else if (state.view === "project" && dialog.open)
+      await refreshProjectMail();
+    else if (state.view === "project" || state.view === "dashboard")
+      await refreshProjectView();
+  } catch (e) {
+    if (session !== state.auth) return;
+    const status = (e as { status?: number }).status;
+    if (status === 401) {
+      endSession();
+      toast("Votre session a expiré. Reconnectez-vous.");
+    } else if (status === 404 && state.view === "viewer" && state.project) {
+      await openProject(state.project.id).catch(() => {});
+    }
+  } finally {
+    refreshing = false;
+  }
 }, 5000);
 
 (async () => {

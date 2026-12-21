@@ -68,17 +68,14 @@ func (a *App) mailTick() {
 func (a *App) nextNotification() Row {
 	return transact(a.db, func(q Store) any {
 		n := first(q, `SELECT n.id,n.project_id,n.email,n.attempts,n.document_id,n.kind,p.name AS project,d.name AS doc
-		 FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id JOIN phases f ON f.id=d.phase_id
-		 WHERE n.status='pending' AND n.next_attempt<=? AND p.archived=0 AND p.access_enabled=1 AND n.email=p.email AND f.archived=0 AND d.archived=0 AND NOT `+supersededSQL+` ORDER BY n.id LIMIT 1`, unix())
+		 FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id
+		 WHERE n.status='pending' AND n.next_attempt<=? AND p.access_enabled=1 AND n.email=p.email ORDER BY n.id LIMIT 1`, unix())
 		if n == nil {
 			return Row(nil)
 		}
 		link := a.createClientLink(q, num(n["project_id"]))
-		t := emailTemplates(q)
-		n["subject"], n["body"] = t.DocumentSubject, t.DocumentBody
-		if n["kind"] == "reminder" {
-			n["subject"], n["body"] = t.ReminderSubject, t.ReminderBody
-		}
+		n["subject"], n["body"] = emailTemplates(q).message(str(n["kind"]))
+		n["organisation"] = studioName(q)
 		n["link"] = fmt.Sprintf("%s?document=%d", str(link["link"]), num(n["document_id"]))
 		return n
 	}).(Row)
@@ -91,12 +88,19 @@ type EmailTemplates struct {
 	ReminderBody    string `json:"reminder_body"`
 }
 
+func (t EmailTemplates) message(kind string) (string, string) {
+	if kind == "reminder" {
+		return t.ReminderSubject, t.ReminderBody
+	}
+	return t.DocumentSubject, t.DocumentBody
+}
+
 func emailTemplates(q Store) EmailTemplates {
 	t := EmailTemplates{
 		DocumentSubject: "{portail} — Nouveau document : {document}",
-		DocumentBody:    "Bonjour,\n\nUn nouveau document est disponible pour votre projet « {projet} » : {document}.\n\nVous pouvez le relire ici :\n{lien}\n\nDahDah Studio",
+		DocumentBody:    "Bonjour,\n\nUn nouveau document est disponible pour votre projet « {projet} » : {document}.\n\nVous pouvez le relire ici :\n{lien}\n\n{organisation}",
 		ReminderSubject: "{portail} — Rappel de relecture : {document}",
-		ReminderBody:    "Bonjour,\n\nNous vous invitons à terminer la relecture du document « {document} » pour le projet « {projet} ».\n\nVotre lien privé :\n{lien}\n\nDahDah Studio",
+		ReminderBody:    "Bonjour,\n\nNous vous invitons à terminer la relecture du document « {document} » pour le projet « {projet} ».\n\nVotre lien privé :\n{lien}\n\n{organisation}",
 	}
 	if row := first(q, "SELECT value FROM settings WHERE key='email_templates'"); row != nil {
 		must(json.Unmarshal([]byte(str(row["value"])), &t))
@@ -105,7 +109,7 @@ func emailTemplates(q Store) EmailTemplates {
 }
 
 func renderMail(n Row, name string) (string, string) {
-	replace := strings.NewReplacer("{portail}", name, "{projet}", str(n["project"]), "{document}", str(n["doc"]), "{lien}", str(n["link"]))
+	replace := strings.NewReplacer("{organisation}", str(n["organisation"]), "{portail}", name, "{projet}", str(n["project"]), "{document}", str(n["doc"]), "{lien}", str(n["link"]))
 	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(replace.Replace(str(n["subject"])))
 	message := replace.Replace(str(n["body"]))
 	return subject, message

@@ -52,10 +52,12 @@ chown validahdah-go:validahdah-go "$stage"
 runuser -u validahdah-go -- env DATA_DIR="$stage" "$BASE/current/validahdah" restore-backup "$archive" "$stage"
 stopped=1
 systemctl stop validahdah-go.service
-if [[ -f "$DATA/smtp.json" ]]; then
- runuser -u validahdah-go -- cp -- "$DATA/smtp.json" "$stage/smtp.json"
- runuser -u validahdah-go -- chmod 600 "$stage/smtp.json"
-fi
+for secret in smtp.json share.key; do
+ if [[ -f "$DATA/$secret" ]]; then
+  runuser -u validahdah-go -- cp -- "$DATA/$secret" "$stage/$secret"
+  runuser -u validahdah-go -- chmod 600 "$stage/$secret"
+ fi
+done
 mv -- "$DATA" "$previous/data"
 mv -- "$stage" "$DATA"
 switched=1

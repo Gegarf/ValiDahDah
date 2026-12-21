@@ -31,6 +31,14 @@ let portalName =
   document.querySelector<HTMLMetaElement>('meta[name="portal-name"]')
     ?.content || defaultPortalName;
 
+let studioName =
+  document.querySelector<HTMLMetaElement>('meta[name="studio-name"]')
+    ?.content || "";
+function setStudioName(name: string) {
+  studioName = name;
+  if (state.auth?.role === "admin") state.auth.name = name;
+}
+
 function setPortalName(name: string) {
   portalName = name;
 }
@@ -99,7 +107,7 @@ const paths = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
   settings:
-    '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',
+    '<path d="m9 3 6 0 1 4 3 1 3 4-3 4-3 1-1 4H9l-1-4-3-1-3-4 3-4 3-1z"/><circle cx="12" cy="12" r="3"/>',
   logout:
     '<path d="M10 17l5-5-5-5m5 5H3m10-9h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -117,21 +125,14 @@ const paths = {
   edit: '<path d="M4 20h4l12-12-4-4L4 16zM13 7l4 4"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
   lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
-  unlock:
-    '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   download: '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
   minus: '<path d="M5 12h14"/>',
   fit: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  archive:
-    '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8M9 12h6"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
   refresh:
     '<path d="M20 6v6h-6M4 18v-6h6M4 12A8 8 0 0 1 18 6l2 6M20 12A8 8 0 0 1 6 18l-2-6"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
-  external: '<path d="M13 5h6v6M19 5l-9 9M9 5H5v14h14v-4"/>',
-  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
 };
 
 function icon(n: string) {
@@ -170,7 +171,9 @@ function brand(home = false) {
         (isAdmin() ? "dashboard" : "client-home") +
         '" title="Retour à l’accueil" aria-label="Retour à l’accueil">'
       : '<div class="brand">') +
-    '<img src="/assets/dahdahstudio_logo.png" class="studio-logo" alt="DahDah studio"><span class="brand-name">' +
+    '<img src="/logo" class="studio-logo" alt="' +
+    es(studioName) +
+    '"><span class="brand-name">' +
     name +
     '<span class="brand-sub">Espace de validation</span></span>' +
     (home ? "</a>" : "</div>")
@@ -210,11 +213,10 @@ function initials(s: string) {
 
 function pill(status: string) {
   let labels: Record<string, string> = {
-    review: "À réviser",
-    submitted: "Retour envoyé",
-    acknowledged: "Retour du studio",
+    review: isAdmin() ? "À réviser" : "À valider",
+    submitted: isAdmin() ? "Retour client" : "Validé",
+    acknowledged: "Retour de " + studioName,
     locked: "Verrouillé",
-    archived: "Archivé",
     sent: "Envoyé",
     pending: "En attente",
     failed: "Échec",
@@ -298,7 +300,7 @@ function copy(txt: string) {
 function shell(content: string, crumb = "", view = "dashboard") {
   state.view = view;
   const displayName = previewing()
-    ? state.project?.client || state.auth!.name
+    ? state.project?.email || state.auth!.name
     : state.auth!.name;
   app.innerHTML =
     '<div class="shell"><aside class="sidebar">' +
@@ -471,6 +473,8 @@ export {
   previewURL,
   previewing,
   setPortalName,
+  setStudioName,
+  studioName,
   setSessionEnded,
   shell,
   state,

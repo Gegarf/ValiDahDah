@@ -30,12 +30,16 @@ try {
   });
   await a.getByRole("button", { name: "Nouveau projet", exact: true }).click();
   await a.locator("dialog input[name=name]").fill("Projet navigateur");
-  await a.locator("dialog input[name=client]").fill("Client interface");
   await a
     .locator("dialog input[name=email]")
     .fill("client-interface@example.com");
-  await a.getByRole("checkbox", { name: "Réception", exact: true }).uncheck();
   await a.getByRole("button", { name: "Créer le projet", exact: true }).click();
+  await a
+    .getByRole("heading", { name: "Projet navigateur", exact: true })
+    .waitFor();
+  if (await a.locator("dialog[open]").count())
+    throw Error("Le lien s’affiche à la création du projet");
+  await a.getByRole("button", { name: "Voir le lien de partage" }).click();
   await a.getByRole("heading", { name: "Partager le projet" }).waitFor();
   const initialLink = await a.locator("#shareUrl").innerText();
   if (!/\/r\/[A-Za-z0-9_-]{43}$/.test(initialLink))
@@ -51,6 +55,7 @@ try {
     .locator("dialog")
     .getByRole("button", { name: "Ajouter", exact: true })
     .click();
+  await a.locator(".phase").first().waitFor();
   const reception = a.locator(".phase").filter({
     has: a.getByRole("heading", { name: "Réception", exact: true }),
   });
@@ -72,8 +77,23 @@ try {
     .getByRole("button", { name: "Ajouter", exact: true })
     .click();
   await reception.waitFor();
-  a.once("dialog", (dialog) => dialog.accept());
   await a
+    .getByRole("button", { name: "Ajouter une phase", exact: true })
+    .click();
+  await a.locator('dialog select[name="template"]').selectOption("Esquisse");
+  await a
+    .locator("dialog")
+    .getByRole("button", { name: "Ajouter", exact: true })
+    .click();
+  await a.getByRole("button", { name: "Voir le lien de partage" }).click();
+  await a
+    .getByRole("button", { name: "Régénérer le lien", exact: true })
+    .click();
+  await a
+    .getByRole("heading", { name: "Régénérer le lien de partage" })
+    .waitFor();
+  await a
+    .locator("dialog")
     .getByRole("button", { name: "Régénérer le lien", exact: true })
     .click();
   await a.getByRole("heading", { name: "Partager le projet" }).waitFor();
@@ -81,15 +101,27 @@ try {
   if (!/\/r\/[A-Za-z0-9_-]{43}$/.test(newLink) || newLink === initialLink)
     throw Error("Lien régénéré incorrect");
   await a.getByRole("button", { name: "Fermer", exact: true }).click();
-  a.once("dialog", (dialog) => dialog.dismiss());
-  await a.getByRole("button", { name: "Couper l’accès", exact: true }).click();
-  await a.getByText("Accès client actif", { exact: true }).waitFor();
-  a.once("dialog", (dialog) => dialog.accept());
-  await a.getByRole("button", { name: "Couper l’accès", exact: true }).click();
-  await a.getByText("Accès client coupé", { exact: true }).waitFor();
-  a.once("dialog", (dialog) => dialog.accept());
   await a
-    .getByRole("button", { name: "Régénérer le lien", exact: true })
+    .getByRole("button", { name: "Verrouiller l’accès", exact: true })
+    .click();
+  await a
+    .getByRole("heading", { name: "Verrouiller l’accès client" })
+    .waitFor();
+  await a
+    .locator("dialog")
+    .getByRole("button", { name: "Annuler", exact: true })
+    .click();
+  await a.getByText("Accès client actif", { exact: true }).waitFor();
+  await a
+    .getByRole("button", { name: "Verrouiller l’accès", exact: true })
+    .click();
+  await a
+    .locator("dialog")
+    .getByRole("button", { name: "Verrouiller l’accès", exact: true })
+    .click();
+  await a.getByText("Accès client verrouillé", { exact: true }).waitFor();
+  await a
+    .getByRole("button", { name: "Créer un lien de partage", exact: true })
     .click();
   await a.getByRole("heading", { name: "Partager le projet" }).waitFor();
   if ((await a.locator("#shareUrl").innerText()) === newLink)
@@ -116,37 +148,35 @@ try {
   await a
     .getByRole("button", { name: "Envoyer et verrouiller", exact: true })
     .click();
-  await a.getByRole("button", { name: "Déverrouiller", exact: true }).waitFor();
-  // Dépôt multiple, aperçu client sans changement de session, prévisualisation d'e-mail.
+  await a.locator("#commentBody").waitFor({ state: "hidden" });
+  // Dépôt individuel, aperçu client sans changement de session, prévisualisation d'e-mail.
   await a.getByRole("button", { name: "Retour au projet" }).click();
-  const dragFiles = await a.evaluateHandle((bytes) => {
-    const data = new DataTransfer();
-    for (const name of ["Détail A.pdf", "Détail B.pdf"])
-      data.items.add(
-        new File([new Uint8Array(bytes)], name, { type: "application/pdf" }),
-      );
-    return data;
-  }, Array.from(samplePDF()));
-  await a
-    .locator(".phase")
-    .first()
-    .dispatchEvent("drop", { dataTransfer: dragFiles });
-  await dragFiles.dispose();
-  await a
-    .getByRole("button", { name: "Téléverser le PDF", exact: true })
-    .click();
-  await a.locator(".doc-row").filter({ hasText: "Détail A" }).waitFor();
-  await a.locator(".doc-row").filter({ hasText: "Détail B" }).waitFor();
+  for (const name of ["Détail A", "Détail B"]) {
+    await a
+      .locator(".phase")
+      .first()
+      .getByRole("button", { name: "Ajouter un PDF" })
+      .click();
+    await a.locator("dialog input[name=title]").fill(name);
+    await a.locator("dialog input[name=file]").setInputFiles({
+      name: name + ".pdf",
+      mimeType: "application/pdf",
+      buffer: samplePDF(),
+    });
+    await a.getByRole("button", { name: "Téléverser le PDF" }).click();
+    await a.locator("canvas.page-canvas").waitFor();
+    await a.getByRole("button", { name: "Retour au projet" }).click();
+  }
   const previewPromise = a.context().waitForEvent("page");
   await a.getByRole("link", { name: "Aperçu client", exact: true }).click();
   const preview = await previewPromise;
   await preview.getByRole("heading", { name: "Documents partagés" }).waitFor();
   if (
     await preview
-      .getByRole("heading", { name: "Réception", exact: true })
+      .getByRole("heading", { name: "Esquisse", exact: true })
       .count()
   )
-    throw Error("Une phase vide est visible dans l'aperçu");
+    throw Error("Phase vide visible");
   await preview.locator(".doc-row").filter({ hasText: "Détail A" }).click();
   await preview.locator("canvas.page-canvas").waitFor();
   if (
@@ -161,22 +191,32 @@ try {
   await preview.close();
   await a.locator(".doc-row").filter({ hasText: "Détail A" }).click();
   await a.locator("canvas.page-canvas").waitFor();
-  await a.getByRole("button", { name: "E-mail", exact: true }).click();
-  await a.locator("#mailPreview strong").filter({ hasText: "Nouveau document" }).waitFor();
+  if (await a.getByRole("button", { name: "E-mail", exact: true }).count())
+    throw Error("Le lecteur contient encore un bouton E-mail");
+  await a.getByRole("button", { name: "Retour au projet" }).click();
+  await a
+    .locator(".doc-row")
+    .filter({ hasText: "Détail A" })
+    .getByRole("button", { name: "E-mail", exact: true })
+    .click();
+  await a
+    .locator("#mailPreview strong")
+    .filter({ hasText: "Nouveau document" })
+    .waitFor();
   await a.locator("dialog select[name=kind]").selectOption("reminder");
-  await a.locator("#mailPreview strong").filter({ hasText: "Rappel Détail A" }).waitFor();
+  await a
+    .locator("#mailPreview strong")
+    .filter({ hasText: "Rappel Détail A" })
+    .waitFor();
   await a.getByRole("button", { name: "Annuler", exact: true }).click();
   await a.getByRole("link", { name: "Retour à l’accueil" }).click();
   await a.locator("#projectFilter").selectOption("client");
   await a.locator(".proj").filter({ hasText: "Projet navigateur" }).waitFor();
-  await a.locator("#projectFilter").selectOption("archived");
-  if (await a.locator(".proj").filter({ hasText: "Projet navigateur" }).count())
-    throw Error("Le filtre Archives affiche un projet actif");
   await a.locator("#projectFilter").selectOption("all");
   await a.locator(".proj").filter({ hasText: "Projet navigateur" }).click();
   await a.locator(".doc-row").filter({ hasText: "Plan UI" }).click();
-  await a.getByRole("button", { name: "Déverrouiller", exact: true }).waitFor();
-  console.log("Dépôt multiple, aperçu et aperçu d’e-mail : OK");
+  await a.locator("#commentBody").waitFor({ state: "hidden" });
+  console.log("Dépôt individuel, aperçu et aperçu d’e-mail : OK");
   const ctx = await browser.newContext({
     viewport: { width: 1440, height: 950 },
   });
@@ -276,6 +316,20 @@ try {
   await c
     .locator("#commentBody")
     .fill("Remarque créée depuis le navigateur sur la deuxième page.");
+  const firstPosition = await c
+    .locator(".pin.draft")
+    .evaluate((el) => el.style.left);
+  await c.locator("canvas").click({ position: { x: 200, y: 160 } });
+  const secondPosition = await c
+    .locator(".pin.draft")
+    .evaluate((el) => el.style.left);
+  if (firstPosition === secondPosition)
+    throw Error("Le repère n’a pas été déplacé");
+  if (
+    (await c.locator("#commentBody").inputValue()) !==
+    "Remarque créée depuis le navigateur sur la deuxième page."
+  )
+    throw Error("Le texte a été perdu lors du déplacement");
   await c.getByRole("button", { name: "Envoyer", exact: true }).click();
   await c
     .getByText("Remarque créée depuis le navigateur sur la deuxième page.", {
@@ -320,7 +374,23 @@ try {
     .getByRole("button", { name: "Valider la relecture", exact: true })
     .click();
   await c.getByRole("button", { name: "Annuler", exact: true }).click();
+  await c.getByRole("button", { name: "Zoom avant", exact: true }).click();
+  await c.waitForFunction(
+    () => document.querySelector("#zoomVal")?.textContent === "125 %",
+  );
   await c.reload();
+  await c.locator('canvas[aria-label="Page 2 du document PDF"]').waitFor();
+  await c.waitForFunction(
+    () => document.querySelector("#zoomVal")?.textContent === "125 %",
+  );
+  if ((await c.locator("#pageInput").inputValue()) !== "2")
+    throw Error("Page perdue au rechargement");
+  await c
+    .getByRole("button", { name: "Ajuster à la largeur", exact: true })
+    .click();
+  await c.waitForFunction(
+    () => document.querySelector("#zoomVal")?.textContent === "100 %",
+  );
   await c.locator(".comment-card").first().waitFor();
   if (
     (await c
@@ -342,8 +412,10 @@ try {
   await c.locator("#commentBody").fill("Avis corrigé");
   await c.getByRole("button", { name: "Enregistrer" }).click();
   await c.getByRole("button", { name: "Valider la relecture" }).click();
-  await c.getByRole("button", { name: "Confirmer l’envoi" }).click();
-  await c.getByText("Retour envoyé au studio.", { exact: true }).waitFor();
+  await c.getByRole("button", { name: "Valider définitivement" }).click();
+  await c
+    .getByText("Document et commentaires validés", { exact: true })
+    .waitFor();
   await a
     .getByRole("button", { name: "1 retour client", exact: true })
     .waitFor();
@@ -363,31 +435,8 @@ try {
   await c.reload();
   if (await c.getByRole("button", { name: "Valider la relecture" }).count())
     throw Error("Le client peut valider une deuxième fois");
-  await c
-    .locator(".comment-card")
-    .filter({ hasText: "Avis corrigé" })
-    .getByRole("button", { name: "Modifier" })
-    .click();
-  await c.locator("#commentBody").fill("Avis corrigé après validation");
-  await c.getByRole("button", { name: "Enregistrer", exact: true }).click();
-  await c
-    .locator(".comment-card")
-    .filter({ hasText: "Avis corrigé après validation" })
-    .waitFor();
-  await c.locator("canvas.page-canvas").click({ position: { x: 40, y: 40 } });
-  await c.locator("#commentBody").fill("Message à supprimer");
-  await c.getByRole("button", { name: "Envoyer", exact: true }).click();
-  const disposable = c
-    .locator(".comment-card")
-    .filter({ hasText: "Message à supprimer" });
-  await disposable.waitFor();
-  c.once("dialog", (dialog) => dialog.accept());
-  await disposable
-    .getByRole("button", { name: "Supprimer", exact: true })
-    .click();
-  await disposable.waitFor({ state: "detached" });
-  if (await c.getByRole("button", { name: "Valider la relecture" }).count())
-    throw Error("Le client peut valider une deuxième fois");
+  if (await c.locator("#commentBody").count())
+    throw Error("Le client peut commenter après validation");
   await a
     .getByRole("button", { name: "1 retour client", exact: true })
     .waitFor();
@@ -398,16 +447,18 @@ try {
   await a.locator("canvas.page-canvas").waitFor();
   await a
     .locator(".comment-card")
-    .filter({ hasText: "Avis corrigé après validation" })
+    .filter({ hasText: "Avis corrigé" })
     .waitFor();
-  await a.getByRole("button", { name: "E-mail", exact: true }).click();
+  if (await a.getByRole("button", { name: "E-mail", exact: true }).count())
+    throw Error("Le lecteur contient encore un bouton E-mail");
+  await a.getByRole("button", { name: "Retour au projet" }).click();
+  await target.getByRole("button", { name: "E-mail", exact: true }).click();
   await a.locator("dialog select[name=kind]").selectOption("reminder");
   await a
     .locator("dialog")
     .getByRole("button", { name: "Envoyer", exact: true })
     .click();
   await a.getByText("E-mail mis en file d’envoi.", { exact: true }).waitFor();
-  await a.getByRole("button", { name: "Retour au projet" }).click();
   await a.getByRole("button", { name: "Envois d’e-mails" }).click();
   await a
     .locator("dialog")
@@ -419,14 +470,20 @@ try {
     .getByRole("button", { name: "Fermer", exact: true })
     .click();
   await a.locator(".doc-row").filter({ hasText: "Plans à réviser" }).click();
-  await a.getByRole("button", { name: "Valider et verrouiller" }).click();
+  await a.getByRole("button", { name: "Valider le retour client" }).click();
   await a
     .locator("dialog textarea[name=note]")
     .fill("Vos remarques sont prises en compte, nous préparons la V2.");
-  await a.getByRole("button", { name: "Envoyer et verrouiller" }).click();
-  await a.getByRole("button", { name: "Déverrouiller" }).waitFor();
+  await a.getByRole("button", { name: "Valider définitivement" }).click();
+  await a.getByText("Retour client validé.", { exact: true }).waitFor();
+  if (
+    await a
+      .getByRole("button", { name: "Valider le retour client", exact: true })
+      .count()
+  )
+    throw Error("Le retour client peut être validé deux fois");
   await a.locator("#reviewAlerts").waitFor({ state: "hidden" });
-  await c.reload();
+  await a.locator("#commentBody").waitFor({ state: "hidden" });
   await c
     .getByText("Vos remarques sont prises en compte, nous préparons la V2.", {
       exact: true,
@@ -436,26 +493,20 @@ try {
     throw Error("Le client peut encore commenter après verrouillage");
   if (await c.getByRole("button", { name: "Valider la relecture" }).count())
     throw Error("Le client peut valider après verrouillage");
-  await a.getByRole("button", { name: "Déverrouiller" }).click();
-  await a.getByRole("button", { name: "Valider et verrouiller" }).waitFor();
-  await c.reload();
+  await a.getByRole("button", { name: "Retour au projet" }).click();
+  await target.getByRole("button", { name: "Modifier le document" }).click();
+  if (
+    await a.locator("dialog input[type=checkbox], dialog [role=switch]").count()
+  )
+    throw Error("Une option de déverrouillage reste accessible");
+  await a.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await a.getByText("Document mis à jour.", { exact: true }).waitFor();
+  await target.click();
+  await a.locator("canvas.page-canvas").waitFor();
+  if (await a.locator("#commentBody").count())
+    throw Error("L’administration peut encore commenter après validation");
   await c
-    .locator(".comment-card")
-    .filter({ hasText: "Avis corrigé" })
-    .waitFor();
-  await a.getByRole("button", { name: "Nouvelle révision" }).click();
-  await a.locator("dialog input[name=file]").setInputFiles({
-    name: "revision.pdf",
-    mimeType: "application/pdf",
-    buffer: samplePDF(),
-  });
-  await a.getByRole("button", { name: "Téléverser le PDF" }).click();
-  await a.getByText("Plans à réviser · R02", { exact: true }).first().waitFor();
-  await a.getByRole("button", { name: "Révisions (2)" }).click();
-  await a.getByRole("button", { name: "Ouvrir cette révision" }).click();
-  await a
-    .locator(".comment-card")
-    .filter({ hasText: "Avis corrigé" })
+    .getByText("Les commentaires sont verrouillés.", { exact: true })
     .waitFor();
   await a
     .getByRole("link", { name: "Retour à l’accueil", exact: true })
@@ -506,26 +557,30 @@ try {
   await a.screenshot({
     path: (process.env.TEST_ARTIFACTS || "/tmp") + "/validah-go-settings.png",
   });
-  await a.getByRole("button", { name: "Modifier le nom du portail" }).click();
-  await a.locator("dialog input[name=name]").fill("DahDah Relecture");
-  await a.getByRole("button", { name: "Enregistrer le nom" }).click();
-  await a.getByText("Nom du portail enregistré.", { exact: true }).waitFor();
-  if ((await a.title()) !== "DahDah Relecture — DahDah Studio")
+  await a.getByRole("button", { name: "Modifier l’identité" }).click();
+  await a.locator("dialog input[name=portal_name]").fill("DahDah Relecture");
+  await a
+    .locator("dialog input[name=studio_name]")
+    .fill("Organisation navigateur");
+  await a.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await a.getByText("Identité enregistrée.", { exact: true }).waitFor();
+  if ((await a.title()) !== "DahDah Relecture — Organisation navigateur")
     throw Error("Titre administrateur non personnalisé");
   await a
     .locator(".sidebar .brand-name")
     .filter({ hasText: "DahDah Relecture" })
     .waitFor();
   await c.reload();
-  if ((await c.title()) !== "DahDah Relecture — DahDah Studio")
+  if ((await c.title()) !== "DahDah Relecture — Organisation navigateur")
     throw Error("Nom client non personnalisé");
   await a.locator('.nav-btn[data-action="dashboard"]').click();
   await a.locator(".proj").filter({ hasText: "Projet navigateur" }).click();
-  await a.locator(".doc-row").filter({ hasText: "Plan UI" }).click();
-  await a.getByRole("button", { name: "Paramètres du document" }).click();
   await a
-    .getByRole("button", { name: "Supprimer le document et ses révisions" })
+    .locator(".doc-row")
+    .filter({ hasText: "Plan UI" })
+    .getByRole("button", { name: "Modifier le document" })
     .click();
+  await a.getByRole("button", { name: "Supprimer le document" }).click();
   await a.locator("dialog input[name=confirmation]").fill("SUPPRIMER");
   await a.getByRole("button", { name: "Supprimer définitivement" }).click();
   await a.getByText("Suppression effectuée.", { exact: true }).waitFor();
@@ -538,7 +593,7 @@ try {
     throw Error("Le projet supprimé reste visible");
   console.log("Changement administrateur dans le navigateur : OK");
   console.log(
-    "Tests navigateur : OK (connexion admin/client, création projet, régénération du lien, upload, verrouillage, PDF multipage, marqueur, confirmation unique et commentaires après validation, masquage des phases traitées)",
+    "Tests navigateur : OK (connexion admin/client, création projet, régénération du lien, upload, verrouillage, PDF multipage, marqueur, confirmation unique et verrouillage définitif, masquage des phases traitées)",
   );
 } finally {
   await browser.close();

@@ -163,10 +163,12 @@ sed -e '/^\[\[ \$EUID -eq 0 \]\]/d' \
  -e "s|^CONTROL=.*|CONTROL=$tmp/control|" -e "s|^BASE=.*|BASE=$tmp/base|" \
  -e "s|^BACKUPS=.*|BACKUPS=$tmp/backups|" deploy/restore.sh > "$tmp/deploy/restore.sh"
 printf 'SMTP privé' > "$tmp/data/smtp.json"
+printf 'Clé privée' > "$tmp/data/share.key"
 touch "$tmp/backups/backup-20260101.tar.gz"
 printf '1\nRESTAURER\n' | bash "$tmp/deploy/restore.sh"
 [[ "$(cat "$tmp/data/pdf/restored.pdf")" == restored ]]
 [[ "$(cat "$tmp/data/smtp.json")" == 'SMTP privé' ]]
+[[ "$(cat "$tmp/data/share.key")" == 'Clé privée' ]]
 [[ -f "$(find "$tmp" -path '*/data.previous.*/data/pdf/document.pdf' -type f -print -quit)" ]]
 touch "$tmp/backups/backup-20260102-badhealth.tar.gz"
 if printf '1\nRESTAURER\n' | bash "$tmp/deploy/restore.sh"; then

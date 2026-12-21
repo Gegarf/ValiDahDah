@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +22,15 @@ func portalName(q Store) string {
 		return str(row["value"])
 	}
 	return defaultPortalName
+}
+
+const defaultStudioName = "DahDah Studio"
+
+func studioName(q Store) string {
+	if row := first(q, "SELECT value FROM settings WHERE key='studio_name'"); row != nil {
+		return str(row["value"])
+	}
+	return defaultStudioName
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
@@ -44,17 +58,54 @@ func (a *App) registerSettings(m *http.ServeMux) {
 	a.route(m, "GET /api/settings/smtp", a.getSMTP)
 	a.route(m, "PATCH /api/settings/smtp", a.saveSMTP)
 	m.HandleFunc("POST /api/settings/smtp/test", a.testSMTP)
-	a.route(m, "PATCH /api/settings/name", func(w http.ResponseWriter, r *http.Request) any {
+	a.route(m, "PATCH /api/settings/identity", func(w http.ResponseWriter, r *http.Request) any {
 		s := a.admin(r, true)
-		name := clean(body(w, r)["name"], 80)
-		if strings.IndexFunc(name, unicode.IsControl) >= 0 {
-			bad("Le nom doit tenir sur une seule ligne.")
+		b := body(w, r)
+		portal := clean(b["portal_name"], 80)
+		name := clean(b["studio_name"], 160)
+		if strings.IndexFunc(portal, unicode.IsControl) >= 0 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			bad("Nom invalide.")
 		}
 		return transact(a.db, func(q Store) any {
-			run(q, "INSERT INTO settings(key,value) VALUES('portal_name',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", name)
-			audit(q, nil, s.Name, "Nom du portail modifié", name)
-			return Row{"name": name}
+			run(q, "INSERT INTO settings VALUES('portal_name',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", portal)
+			run(q, "INSERT INTO settings VALUES('studio_name',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", name)
+			if logo, exists := b["logo"]; exists {
+				if logo == "" {
+					run(q, "DELETE FROM settings WHERE key='logo'")
+				} else {
+					raw, err := base64.StdEncoding.DecodeString(str(logo))
+					if err != nil || len(raw) > 700*1024 {
+						bad("Logo invalide (700 Ko maximum).")
+					}
+					cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+					if err != nil || (format != "png" && format != "jpeg") || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 2048 || cfg.Height > 2048 {
+						bad("Choisissez un logo PNG ou JPEG de 2048 pixels maximum.")
+					}
+					if _, _, err = image.Decode(bytes.NewReader(raw)); err != nil {
+						bad("Logo illisible.")
+					}
+					run(q, "INSERT INTO settings VALUES('logo',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", str(logo))
+				}
+			}
+			audit(q, nil, s.Name, "Identité du portail modifiée", portal+" — "+name)
+			return ok()
 		})
+	})
+	m.HandleFunc("GET /logo", func(w http.ResponseWriter, r *http.Request) {
+		row := func() Row {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return first(a.db, "SELECT value FROM settings WHERE key='logo'")
+		}()
+		w.Header().Set("Cache-Control", "no-store")
+		if row == nil {
+			http.Redirect(w, r, "/assets/dahdahstudio_logo.png", http.StatusTemporaryRedirect)
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(str(row["value"]))
+		must(err)
+		w.Header().Set("Content-Type", http.DetectContentType(raw))
+		_, _ = w.Write(raw)
 	})
 	a.route(m, "GET /api/settings/email-templates", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, false)
@@ -85,11 +136,8 @@ func (a *App) registerSettings(m *http.ServeMux) {
 		}
 		return transact(a.db, func(q Store) any {
 			d := docAccess(q, s, id)
-			if num(d["superseded"]) != 0 || num(d["archived"]) != 0 {
-				fail(409, "Document indisponible.")
-			}
-			p := activePhase(q, num(d["phase_id"]))
-			if first(q, "SELECT 1 FROM projects WHERE id=? AND access_enabled=1 AND archived=0", d["project_id"]) == nil {
+			p := one(q, "SELECT email,access_enabled FROM projects WHERE id=?", d["project_id"])
+			if num(p["access_enabled"]) == 0 {
 				fail(409, "L’accès client est coupé.")
 			}
 			run(q, "INSERT INTO notifications(project_id,document_id,email,kind,created_at) VALUES(?,?,?,?,?)", d["project_id"], id, p["email"], kind, now())
@@ -98,21 +146,22 @@ func (a *App) registerSettings(m *http.ServeMux) {
 	})
 	a.route(m, "GET /api/documents/{id}/email-preview", func(w http.ResponseWriter, r *http.Request) any {
 		s, id := a.admin(r, false), pathID(r)
-		d := docAccess(a.db, s, id)
-		if num(d["superseded"]) != 0 || num(d["archived"]) != 0 {
-			fail(409, "Document indisponible.")
-		}
+		docAccess(a.db, s, id)
 		n := one(a.db, "SELECT d.name AS doc,p.name AS project,p.email FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=?", id)
-		t := emailTemplates(a.db)
-		switch r.URL.Query().Get("kind") {
-		case "document":
-			n["subject"], n["body"] = t.DocumentSubject, t.DocumentBody
-		case "reminder":
-			n["subject"], n["body"] = t.ReminderSubject, t.ReminderBody
-		default:
+		kind := r.URL.Query().Get("kind")
+		if kind == "" {
+			kind = "document"
+			if first(a.db, "SELECT 1 FROM notifications WHERE document_id=? AND status='sent'", id) != nil {
+				kind = "reminder"
+			}
+		}
+		n["kind"] = kind
+		if kind != "document" && kind != "reminder" {
 			bad("Modèle invalide.")
 		}
+		n["subject"], n["body"] = emailTemplates(a.db).message(kind)
 		n["link"] = a.cfg.PublicURL + "/r/[lien privé généré à l’envoi]"
+		n["organisation"] = studioName(a.db)
 		subject, message := renderMail(n, portalName(a.db))
 		n["subject"], n["body"] = subject, message
 		return n
@@ -122,14 +171,9 @@ func (a *App) registerSettings(m *http.ServeMux) {
 		projectAccess(a.db, s, id)
 		return list(a.db, "SELECT n.*,p.name AS project_name,d.name AS document_name FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id WHERE n.project_id=? ORDER BY n.id DESC LIMIT 100", id)
 	})
-	a.route(m, "POST /api/notifications/{id}/retry", func(w http.ResponseWriter, r *http.Request) any {
-		a.admin(r, true)
-		run(a.db, "UPDATE notifications SET status='pending',next_attempt=0,attempts=0,last_error='' WHERE id=? AND status IN ('failed','pending')", pathID(r))
-		return ok()
-	})
 	a.route(m, "GET /api/settings", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, false)
-		return Row{"version": version, "portal_name": portalName(a.db), "public_url": a.cfg.PublicURL, "smtp_configured": a.cfg.smtpSettings().Host != "", "updates_enabled": a.cfg.Updates, "update_pending": exists(filepath.Join(a.cfg.DataDir, "update-request")), "check_pending": exists(filepath.Join(a.cfg.DataDir, "update-check-request")), "update_status": a.controlStatus(a.cfg.StatusPath)}
+		return Row{"version": version, "portal_name": portalName(a.db), "studio_name": studioName(a.db), "public_url": a.cfg.PublicURL, "smtp_configured": a.cfg.smtpSettings().Host != "", "updates_enabled": a.cfg.Updates, "update_pending": exists(filepath.Join(a.cfg.DataDir, "update-request")), "check_pending": exists(filepath.Join(a.cfg.DataDir, "update-check-request")), "update_status": a.controlStatus(a.cfg.StatusPath)}
 	})
 	a.route(m, "POST /api/update/check", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, true)

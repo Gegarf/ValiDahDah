@@ -11,7 +11,7 @@ import (
 )
 
 // createBackup snapshots SQLite with VACUUM INTO and archives only the immutable
-// original PDFs referenced by that snapshot (including archived documents).
+// original PDFs referenced by that snapshot.
 // A partial archive is never published.
 func createBackup(dataDir, output string) (err error) {
 	defer func() {

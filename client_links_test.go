@@ -13,7 +13,7 @@ func TestClientLinksAndNotifications(t *testing.T) {
 	db := initDB(cfg)
 	defer db.Close()
 	a := &App{cfg: cfg, db: db}
-	p := insert(db, "INSERT INTO projects(name,client,email,created_at) VALUES(?,?,?,?)", "Projet", "Client", "client@example.com", now())
+	p := insert(db, "INSERT INTO projects(name,email,created_at) VALUES(?,?,?)", "Projet", "client@example.com", now())
 	f := insert(db, "INSERT INTO phases(project_id,name,position) VALUES(?,?,?)", p, "Esquisse", 1)
 	d := insert(db, "INSERT INTO documents(phase_id,name,storage,pages,size,sha256,created_at) VALUES(?,?,?,?,?,?,?)", f, "Plan", "test.pdf", 1, 1, digest("pdf"), now())
 	run(db, "INSERT INTO notifications(project_id,document_id,email,kind,created_at) VALUES(?,?,?,'document',?)", p, d, "client@example.com", now())

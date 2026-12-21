@@ -29,7 +29,6 @@ func lockDataFiles(dataDir string, exclusive bool) func() {
 }
 
 func purgeDocuments(q Store, docs []Row) {
-	// The root foreign key is deferred until the entire group has been purged.
 	for _, d := range docs {
 		id, storage := d["id"], str(d["storage"])
 		if !storageName.MatchString(storage) {
@@ -117,9 +116,9 @@ func (a *App) purge(w http.ResponseWriter, r *http.Request, scope string) {
 		case "document":
 			access := docAccess(q, s, id)
 			p := access["project_id"]
-			docs := list(q, "SELECT id,storage FROM documents WHERE id=? OR root_id=?", access["root_id"], access["root_id"])
+			docs := list(q, "SELECT id,storage FROM documents WHERE id=?", id)
 			purgeDocuments(q, docs)
-			audit(q, p, s.Name, "Document et révisions supprimés", "Suppression définitive des PDF et relectures")
+			audit(q, p, s.Name, "Document supprimé", "Suppression définitive des PDF et relectures")
 		}
 		run(q, "DELETE FROM purge_guard")
 		return nil

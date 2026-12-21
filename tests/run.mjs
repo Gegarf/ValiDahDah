@@ -141,10 +141,10 @@ try {
     body: "{}",
   });
   assert.equal(rejected.status, 403);
-  const rejectedName = await fetch(base + "/api/settings/name", {
+  const rejectedName = await fetch(base + "/api/settings/identity", {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Cookie: cookie },
-    body: JSON.stringify({ name: "Interdit" }),
+    body: JSON.stringify({ portal_name: "Interdit", studio_name: "Interdit" }),
   });
   assert.equal(rejectedName.status, 403);
   const rejectedDeletion = await fetch(base + "/api/projects/1", {
@@ -155,6 +155,34 @@ try {
   assert.equal(rejectedDeletion.status, 403);
   console.log("Protection CSRF : OK");
   const fixture = JSON.parse(await readFile(env.TEST_FIXTURE, "utf8"));
+  const before = await fetch(
+    base + "/api/documents/" + fixture.d.id + "/email-preview",
+    { headers: { Cookie: cookie } },
+  ).then((r) => r.json());
+  assert.equal(before.kind, "document");
+  // Simulate a completed SMTP delivery in the isolated test database.
+  const sentDB = new DatabaseSync(join(work, "data", "validahdah-go.sqlite3"));
+  try {
+    sentDB
+      .prepare(
+        "INSERT INTO notifications(project_id,document_id,email,kind,status,created_at,sent_at) VALUES(?,?,?,'document','sent',?,?)",
+      )
+      .run(
+        fixture.p.id,
+        fixture.d.id,
+        "client@example.com",
+        new Date().toISOString(),
+        new Date().toISOString(),
+      );
+  } finally {
+    sentDB.close();
+  }
+  const after = await fetch(
+    base + "/api/documents/" + fixture.d.id + "/email-preview",
+    { headers: { Cookie: cookie } },
+  ).then((r) => r.json());
+  assert.equal(after.kind, "reminder");
+  console.log("Sélection automatique du modèle de relance : OK");
   const range = await fetch(base + "/api/documents/" + fixture.d.id + "/file", {
     headers: { Cookie: cookie, Range: "bytes=0-7" },
   });

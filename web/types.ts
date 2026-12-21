@@ -9,11 +9,8 @@ export interface Auth {
 export interface ProjectBase {
   id: number;
   name: string;
-  client: string;
-  email?: string;
-  description: string;
+  email: string;
   created_at: string;
-  archived: number;
 }
 export interface ProjectSummary extends ProjectBase {
   phases: number;
@@ -27,21 +24,16 @@ export interface ReviewAlert {
   project_id: number;
   project_name: string;
   document_name: string;
-  revision: number;
-  client_name: string;
+  client_email: string;
   submitted_at: string;
 }
 export interface DocumentSummary {
   id: number;
-  root_id: number;
-  revision: number;
-  superseded: number;
   name: string;
   pages: number;
   size: number;
   created_at: string;
   locked: number;
-  archived: number;
   comments: number;
   status: ReviewStatus;
 }
@@ -49,7 +41,6 @@ export interface Phase {
   id: number;
   name: string;
   position: number;
-  archived: number;
   documents: DocumentSummary[];
 }
 export interface Project extends ProjectBase {
@@ -88,7 +79,6 @@ export interface Doc extends Omit<DocumentSummary, "comments" | "status"> {
   project_name: string;
   comments: Comment[];
   decisions: Decision[];
-  revisions?: DocumentSummary[];
 }
 export interface Notification {
   id: number;
@@ -101,13 +91,7 @@ export interface Notification {
   created_at: string;
   attempts: number;
 }
-export interface Audit {
-  id: number;
-  action: string;
-  detail: string;
-  author: string;
-  created_at: string;
-}
+
 export interface UpdateStatus {
   status?: string;
   repo?: string;
@@ -120,6 +104,7 @@ export interface UpdateStatus {
 export interface Settings {
   version: string;
   portal_name: string;
+  studio_name: string;
   public_url: string;
   smtp_configured: boolean;
   updates_enabled: boolean;

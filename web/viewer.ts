@@ -6,7 +6,6 @@ import {
   brand,
   btn,
   clientPage,
-  count,
   date,
   dialog,
   es,
@@ -19,6 +18,7 @@ import {
   previewURL,
   previewing,
   state,
+  studioName,
   textarea,
   toast,
 } from "./core";
@@ -62,11 +62,45 @@ function applyCommentWidth() {
 
 applyCommentWidth();
 
+function readingPreferenceKey(doc: Doc) {
+  const role = previewing() ? "preview" : state.auth?.role;
+  return `validahdah-reading:${role}:${doc.id}:${doc.created_at}`;
+}
+
+function restoreReadingPreferences(doc: Doc) {
+  state.page = 1;
+  state.zoom = 1;
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(readingPreferenceKey(doc)) || "null",
+    );
+    if (
+      Number.isInteger(saved?.page) &&
+      saved.page >= 1 &&
+      saved.page <= doc.pages
+    )
+      state.page = saved.page;
+    if (Number.isFinite(saved?.zoom) && saved.zoom >= 0.5 && saved.zoom <= 4)
+      state.zoom = saved.zoom;
+  } catch {}
+}
+
+function saveReadingPreferences() {
+  if (!state.doc) return;
+  try {
+    localStorage.setItem(
+      readingPreferenceKey(state.doc),
+      JSON.stringify({ page: state.page, zoom: state.zoom }),
+    );
+  } catch {}
+}
+
 function closePDF() {
   state.renderToken++;
   try {
     state.renderTask?.cancel();
   } catch {}
+  state.renderTask = null;
   if (state.pdf) {
     state.pdf.destroy().catch(() => {});
     state.pdf = null;
@@ -78,18 +112,24 @@ function closePDF() {
 
 async function openDoc(id: number) {
   closePDF();
-  state.doc = await api<Doc>("/documents/" + id);
-  state.project = await api<Project>("/projects/" + state.doc!.project_id);
-  state.page = 1;
-  state.zoom = 1;
+  const token = state.renderToken;
+  const doc = await api<Doc>("/documents/" + id);
+  if (token !== state.renderToken) return;
+  const project = await api<Project>("/projects/" + doc.project_id);
+  if (token !== state.renderToken) return;
+  state.doc = doc;
+  state.project = project;
+  restoreReadingPreferences(doc);
   state.filter = "all";
   state.view = "viewer";
   if (!isAdmin() && clientPage())
     history.replaceState(null, "", previewURL("/projet?document=" + id));
   renderViewer();
-  const docId = state.doc!.id;
+  const docId = doc.id;
+  const canvasArea = $("#canvasArea");
   try {
     const pdfjs = await loadPDFJs();
+    if (token !== state.renderToken) return;
     let pdf = await pdfjs.getDocument({
       url: previewURL("/api/documents/" + id + "/file"),
       cMapUrl: "/assets/vendor/pdfjs/cmaps/",
@@ -101,15 +141,19 @@ async function openDoc(id: number) {
       disableStream: false,
       isEvalSupported: false,
     }).promise;
-    if (state.doc?.id !== docId || state.view !== "viewer") {
+    if (
+      state.renderToken !== token ||
+      state.doc?.id !== docId ||
+      state.view !== "viewer"
+    ) {
       await pdf.destroy();
       return;
     }
     state.pdf = pdf;
     await renderPage();
   } catch (e) {
-    if ($("#canvasArea") && state.doc?.id === docId)
-      $("#canvasArea").innerHTML =
+    if (canvasArea.isConnected && state.doc?.id === docId)
+      canvasArea.innerHTML =
         '<div class="empty"><h3>Impossible de lire ce PDF</h3><p>' +
         es((e as Error).message) +
         '</p><a class="btn" target="_blank" rel="noopener" href="' +
@@ -119,7 +163,7 @@ async function openDoc(id: number) {
 }
 
 function viewerSidebar() {
-  const phases = state.project!.phases.filter((f) => !f.archived);
+  const phases = state.project!.phases;
   return (
     brand(true) +
     phases
@@ -131,7 +175,6 @@ function viewerSidebar() {
           es(f.name) +
           "</div>" +
           f.documents
-            .filter((d) => !d.superseded || d.id === state.doc!.id)
             .map(
               (d) =>
                 '<button class="viewer-doc ' +
@@ -142,8 +185,6 @@ function viewerSidebar() {
                 icon("file") +
                 "<span>" +
                 es(d.name) +
-                " · R" +
-                String(d.revision).padStart(2, "0") +
                 "</span></button>",
             )
             .join("") +
@@ -169,21 +210,10 @@ function viewerHead() {
     es(d.phase_name) +
     "</small><h3>" +
     es(d.name) +
-    " · R" +
-    String(d.revision).padStart(2, "0") +
     '</h3></div><div class="row">' +
     pill(d.decisions[0]?.status || "review") +
     (previewing() ? '<span class="pill">Aperçu client</span>' : "") +
     (d.locked ? pill("locked") : "") +
-    (isAdmin() && !d.superseded
-      ? btn(
-          "doc-edit",
-          "",
-          "settings",
-          "icon",
-          'title="Paramètres du document" aria-label="Paramètres du document"',
-        )
-      : "") +
     "</div>"
   );
 }
@@ -198,13 +228,17 @@ function renderViewer() {
     btn("prev-page", "", "left", "icon", 'aria-label="Page précédente"') +
     '<div class="pager"><input id="pageInput" type="number" min="1" max="' +
     state.doc!.pages +
-    '" value="1" aria-label="Numéro de page"><small>/ ' +
+    '" value="' +
+    state.page +
+    '" aria-label="Numéro de page"><small>/ ' +
     state.doc!.pages +
     "</small></div>" +
     btn("next-page", "", "chevron", "icon", 'aria-label="Page suivante"') +
     '</div><div class="row">' +
     btn("zoom-out", "", "minus", "icon", 'aria-label="Zoom arrière"') +
-    '<small id="zoomVal" class="zoom-text">100 %</small>' +
+    '<small id="zoomVal" class="zoom-text">' +
+    Math.round(state.zoom * 100) +
+    ' %</small>' +
     btn("zoom-in", "", "plus", "icon", 'aria-label="Zoom avant"') +
     btn(
       "fit",
@@ -288,42 +322,12 @@ function bindCommentDivider() {
   updateCommentDivider();
 }
 
-function revisionHistory() {
-  const d = state.doc!;
-  modal(
-    "Révisions du document",
-    '<div class="stack">' +
-      (d.revisions || [])
-        .map(
-          (r) =>
-            '<div class="details"><div class="spread"><strong>Révision ' +
-            String(r.revision).padStart(2, "0") +
-            "</strong>" +
-            pill(r.status) +
-            "</div><p>" +
-            date(r.created_at) +
-            " · " +
-            count(r.comments, "remarque") +
-            "</p>" +
-            (r.id === d.id
-              ? "<small>PDF affiché</small>"
-              : btn(
-                  "open-revision",
-                  "Ouvrir cette révision",
-                  "file",
-                  "small",
-                  'data-id="' + r.id + '"',
-                )) +
-            "</div>",
-        )
-        .join("") +
-      "</div>",
-  );
-}
-
 function canWrite() {
   const d = state.doc!;
-  return !previewing() && (isAdmin() || (!d.locked && !d.superseded));
+  return (
+    !previewing() &&
+    (!d.locked || (isAdmin() && d.decisions[0]?.status === "submitted"))
+  );
 }
 
 function unsent() {
@@ -377,8 +381,8 @@ async function renderPage() {
       toast("Ce document n’est plus ouvert à la relecture.");
       return;
     }
-    if (state.draft) {
-      $("#commentBody").focus();
+    if ($("#commentBody:disabled") || state.draft?.editId) {
+      $("#commentBody")?.focus();
       return;
     }
     let r = canvas.getBoundingClientRect();
@@ -408,6 +412,7 @@ async function renderPage() {
     )
       toast("Erreur d’affichage de la page.");
   }
+  if (state.renderTask === task) state.renderTask = null;
   if (seq !== state.renderToken) return;
   $("#pageInput").value = String(state.page);
   $("#zoomVal").textContent = Math.round(state.zoom * 100) + " %";
@@ -424,8 +429,15 @@ async function goPage(n: number) {
     return;
   }
   state.page = n;
+  saveReadingPreferences();
   state.selected = null;
   renderComments();
+  await renderPage();
+}
+
+async function setZoom(zoom: number) {
+  state.zoom = Math.max(0.5, Math.min(4, zoom));
+  saveReadingPreferences();
   await renderPage();
 }
 
@@ -460,6 +472,7 @@ function renderComments() {
   if (!pane) return;
   const d = state.doc!;
   const oldText = $("#commentBody")?.value || "";
+  const submitted = d.decisions[0]?.status === "submitted";
   const oldList = $(".comment-list");
   const oldScroll = oldList?.scrollTop || 0;
   const atBottom =
@@ -483,7 +496,6 @@ function renderComments() {
       c.number +
       '</span><div style="flex:1;min-width:0"><div class="comment-author">' +
       es(c.author) +
-      (c.role === "admin" ? " · Studio" : "") +
       '</div><div class="comment-meta">' +
       (c.page ? "Page " + c.page : "Commentaire général") +
       " · " +
@@ -517,16 +529,13 @@ function renderComments() {
       "</div></div>",
   }));
   if (state.filter === "all") {
-    for (const decision of d.decisions
-      .filter((decision) => decision.status === "acknowledged")
-      .slice(0, 1)) {
+    for (const decision of d.decisions) {
       entries.push({
         date: decision.created_at,
         pinned: false,
         html:
           '<div class="conversation-decision"><div class="spread"><strong>' +
           es(decision.author) +
-          (decision.role === "admin" ? " · Studio" : " · Client") +
           "</strong>" +
           pill(decision.status) +
           "</div><small>" +
@@ -544,13 +553,6 @@ function renderComments() {
     '<div class="comment-head"><div class="spread"><h2>Discussion <span class="muted" style="font-size:13px;font-weight:400">' +
     d.comments.length +
     "</span></h2>" +
-    btn(
-      "refresh-doc",
-      "",
-      "refresh",
-      "icon",
-      'title="Actualiser la discussion" aria-label="Actualiser"',
-    ) +
     '</div><div class="filters">' +
     [
       ["all", "Toutes"],
@@ -583,9 +585,9 @@ function renderComments() {
           ? general && !isAdmin()
             ? "Cliquez sur le PDF pour ajouter un repère ou modifiez votre commentaire général."
             : "Écrivez un commentaire ou cliquez sur un point du PDF pour ajouter un repère."
-          : d.locked || d.superseded
+          : d.locked
             ? "La relecture est verrouillée."
-            : "Votre retour a été envoyé au studio.") +
+            : "Votre retour a été envoyé à " + es(studioName) + ".") +
         "</span></div>") +
     "</div>" +
     (canWrite() && (isAdmin() || !general || state.draft)
@@ -608,11 +610,11 @@ function renderComments() {
         '</div><textarea id="commentBody" maxlength="6000" placeholder="Écrivez votre commentaire…" aria-label="Votre commentaire">' +
         es(oldText) +
         '</textarea><div class="spread">' +
-        (isAdmin() && !d.superseded
+        (isAdmin()
           ? btn(
-              d.locked ? "lock-doc" : "studio-review",
-              d.locked ? "Déverrouiller" : "Valider et verrouiller",
-              d.locked ? "unlock" : "lock",
+              "studio-review",
+              submitted ? "Valider le retour client" : "Valider et verrouiller",
+              "check",
               "small",
             )
           : "<small>" +
@@ -620,7 +622,7 @@ function renderComments() {
               ? "Repère sur le PDF"
               : isAdmin()
                 ? "Discussion avec le client"
-                : "Discussion avec le studio") +
+                : "Discussion avec " + es(studioName) + "") +
             "</small>") +
         btn(
           "send-comment",
@@ -645,6 +647,7 @@ async function selectComment(id: number) {
   state.selected = id;
   if (c.page && c.page !== state.page) {
     state.page = c.page;
+    saveReadingPreferences();
     await renderPage();
   }
   renderPins();
@@ -665,6 +668,7 @@ async function reloadDoc(force = false) {
     (unsent() || state.draft || dialog.open || $("#commentBody:disabled"))
   )
     return;
+  if (!force && JSON.stringify(updated) === JSON.stringify(state.doc)) return;
   state.doc = updated;
   const projectDoc = state.project?.phases
     .flatMap((f) => f.documents)
@@ -691,13 +695,11 @@ function decisionPanel(d: Doc) {
   if (!isAdmin()) {
     html += previewing()
       ? '<div class="info">Aperçu client en lecture seule.</div>'
-      : d.locked || d.superseded
-        ? '<div class="info">Relecture clôturée par le studio. Les échanges restent consultables.</div>'
-        : d.decisions.some((decision) => decision.status === "submitted")
-          ? '<div class="info">Votre retour a été envoyé. Vous pouvez encore modifier vos commentaires.</div>'
-          : '<div class="row">' +
-            btn("finish-review", "Valider la relecture", "check", "primary") +
-            "</div>";
+      : d.locked
+        ? '<div class="info">Les commentaires sont verrouillés.</div>'
+        : '<div class="row">' +
+          btn("finish-review", "Valider la relecture", "check", "primary") +
+          "</div>";
   }
   if (!state.draft && !unsent())
     html +=
@@ -706,50 +708,21 @@ function decisionPanel(d: Doc) {
       '" download>' +
       icon("download") +
       " PDF annoté</a></div>";
-  if (isAdmin())
-    html +=
-      '<div class="row">' +
-      btn(
-        "revision-history",
-        "Révisions (" + (d.revisions?.length || 1) + ")",
-        "clock",
-        "small",
-      ) +
-      (!d.superseded &&
-      !d.archived &&
-      !state.project!.archived &&
-      !state.project!.phases.find((f) => f.id === d.phase_id)?.archived
-        ? btn("new-revision", "Nouvelle révision", "upload", "small") +
-          (state.project!.access_enabled
-            ? btn(
-                "notify-client",
-                "E-mail",
-                "mail",
-                "small",
-                'data-id="' + d.id + '"',
-              )
-            : "")
-        : "") +
-      "</div>";
   return html + "</div>";
 }
 
 function decisionModal() {
   const d = state.doc!;
-  if (
-    !canWrite() ||
-    d.decisions.some((decision) => decision.status === "submitted")
-  )
-    return;
+  if (!canWrite()) return;
   if (unsent() || state.draft) {
     toast("Envoyez ou annulez le commentaire en cours.");
     return;
   }
   modal(
-    "Envoyer votre retour",
+    "Valider le document",
     form(
-      "<p>Confirmer l’envoi de vos commentaires au studio ? Vous pourrez encore les modifier tant que le studio n’a pas verrouillé le document.</p>",
-      "Confirmer l’envoi",
+      '<div class="validation-warning">Cette validation est définitive. Vos commentaires seront verrouillés.</div>',
+      "Valider définitivement",
     ),
     async () => {
       await api("/documents/" + d.id + "/decisions", "POST", {
@@ -758,26 +731,28 @@ function decisionModal() {
       });
       dialog.close();
       await reloadDoc(true);
-      toast("Retour envoyé au studio.");
+      toast("Validation enregistrée.");
     },
   );
 }
 
 function studioReviewModal() {
+  if (!canWrite()) return;
   if (unsent() || state.draft) {
     toast("Envoyez ou annulez le commentaire en cours.");
     return;
   }
   const d = state.doc!;
+  const submitted = d.decisions[0]?.status === "submitted";
   modal(
-    "Valider et verrouiller",
+    submitted ? "Valider le retour client" : "Valider et verrouiller",
     form(
       "<p><strong>" +
         es(d.name) +
         "</strong></p>" +
         textarea("note", "Réponse globale au client (facultative)") +
-        '<div class="info">Le retour du studio apparaîtra dans la discussion. Le client pourra consulter le PDF et les échanges en lecture seule jusqu’à la prochaine révision.</div>',
-      "Envoyer et verrouiller",
+        '<div class="info">Le retour apparaîtra dans la discussion. Les commentaires seront verrouillés pour les deux parties.</div>',
+      submitted ? "Valider définitivement" : "Envoyer et verrouiller",
     ),
     async (data) => {
       await api("/documents/" + d.id + "/decisions", "POST", {
@@ -787,22 +762,26 @@ function studioReviewModal() {
       });
       dialog.close();
       await reloadDoc(true);
-      toast("Retour du studio enregistré. Relecture verrouillée.");
+      toast(
+        submitted
+          ? "Retour client validé."
+          : "Retour enregistré. Relecture verrouillée.",
+      );
       void refreshReviewAlerts();
     },
   );
 }
 
-function documentEdit() {
-  let d = state.doc!;
+async function documentEdit(id: number) {
+  const d = await api<Doc>("/documents/" + id);
+  state.doc = d;
   modal(
     "Paramètres du document",
     form(
       field("name", "Titre du document", d.name, 'required maxlength="180"') +
         '<label>Phase<select name="phase_id">' +
         state
-          .project!.phases.filter((f) => !f.archived)
-          .map(
+          .project!.phases.map(
             (f) =>
               '<option value="' +
               f.id +
@@ -813,19 +792,11 @@ function documentEdit() {
               "</option>",
           )
           .join("") +
-        '</select></label><label class="check"><input type="checkbox" name="archived" ' +
-        (d.archived ? "checked" : "") +
-        '> Archiver (masquer aux clients)</label><div class="info">L’archivage conserve les PDF et toutes les remarques.</div>' +
-        btn(
-          "delete-document",
-          "Supprimer le document et ses révisions",
-          "trash",
-          "danger",
-        ),
+        "</select></label>" +
+        btn("delete-document", "Supprimer le document", "trash", "danger"),
     ),
     async (f) => {
       let v: Record<string, unknown> = Object.fromEntries(f);
-      v.archived = f.has("archived");
       v.phase_id = Number(v.phase_id);
       await api("/documents/" + d.id, "PATCH", v);
       dialog.close();
@@ -847,8 +818,8 @@ export {
   renderComments,
   renderPage,
   renderPins,
-  revisionHistory,
   selectComment,
+  setZoom,
   studioReviewModal,
   unsent,
   updateCommentDivider,

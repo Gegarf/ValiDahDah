@@ -1,11 +1,15 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 )
@@ -32,6 +36,9 @@ func (a *App) auth(r *http.Request, write bool) Session {
 		fail(401, "Connexion requise.")
 	}
 	s := Session{Role: str(row["role"]), Name: str(row["name"]), CSRF: str(row["csrf"]), ProjectID: row["project_id"], TokenHash: h}
+	if s.Role == "admin" {
+		s.Name = studioName(a.db)
+	}
 	if write && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(s.CSRF)) != 1 {
 		forbidden()
 	}
@@ -61,26 +68,25 @@ func projectAccess(q Store, s Session, id int64) {
 	if s.Role != "admin" && num(s.ProjectID) != id {
 		missing()
 	}
-	one(q, "SELECT 1 FROM projects WHERE id=? AND ((archived=0 AND access_enabled=1) OR ?='admin')", id, s.Role)
+	one(q, "SELECT 1 FROM projects WHERE id=? AND ((access_enabled=1) OR ?='admin')", id, s.Role)
 }
 
 const reviewStatusSQL = `COALESCE((
 	SELECT status FROM decisions WHERE document_id=d.id ORDER BY id DESC LIMIT 1
 ), 'review')`
 
+// An immutable decision always locks the document.
+const reviewLockedSQL = `(d.locked<>0 OR EXISTS(SELECT 1 FROM decisions WHERE document_id=d.id))`
+
 func docAccess(q Store, s Session, id int64) Row {
-	d := one(q, `SELECT f.project_id,d.phase_id,d.archived,d.locked,d.pages,COALESCE(d.root_id,d.id) AS root_id,d.revision,`+supersededSQL+` AS superseded
-		FROM documents d
-		JOIN phases f ON f.id=d.phase_id
-		JOIN projects p ON p.id=f.project_id
-		WHERE d.id=? AND ((d.archived=0 AND f.archived=0 AND p.archived=0 AND NOT `+supersededSQL+`) OR ?='admin')`, id, s.Role)
+	d := one(q, "SELECT f.project_id,d.phase_id,d.storage,d.sha256,"+reviewLockedSQL+" AS locked,d.pages,"+reviewStatusSQL+" AS status FROM documents d JOIN phases f ON f.id=d.phase_id WHERE d.id=?", id)
 	projectAccess(q, s, num(d["project_id"]))
 	return d
 }
 
 func reviewAccess(q Store, s Session, id int64) Row {
 	d := docAccess(q, s, id)
-	if s.Role == "client" && num(d["locked"]) != 0 {
+	if num(d["locked"]) != 0 && (s.Role == "client" || d["status"] != "submitted") {
 		fail(409, "Ce PDF est verrouillé.")
 	}
 	return d
@@ -146,7 +152,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) any {
 		fail(401, "Mot de passe incorrect.")
 	}
 	run(a.db, "DELETE FROM login_attempts WHERE bucket='admin'")
-	return a.issueSession(w, r, Session{Role: "admin", Name: "DahDah Studio"}, unix()+604800).public()
+	return a.issueSession(w, r, Session{Role: "admin", Name: studioName(a.db)}, unix()+604800).public()
 }
 
 func (a *App) setupRequired() bool {
@@ -177,10 +183,10 @@ func (a *App) setupAdmin(w http.ResponseWriter, r *http.Request) any {
 		if n != 1 {
 			fail(409, "Le compte administrateur est déjà configuré.")
 		}
-		audit(q, nil, "DahDah Studio", "Mot de passe administrateur initialisé", "")
+		audit(q, nil, studioName(q), "Mot de passe administrateur initialisé", "")
 		return nil
 	})
-	return a.issueSession(w, r, Session{Role: "admin", Name: "DahDah Studio"}, unix()+604800).public()
+	return a.issueSession(w, r, Session{Role: "admin", Name: studioName(a.db)}, unix()+604800).public()
 }
 
 func (a *App) logout(w http.ResponseWriter, r *http.Request) any {
@@ -200,8 +206,50 @@ func (a *App) createClientLink(q Store, project int64) Row {
 	return Row{"link": a.cfg.PublicURL + "/r/" + token}
 }
 
+// Keep the signing key outside SQLite and technical copies, like SMTP secrets.
+func (a *App) shareSigningKey() []byte {
+	path := filepath.Join(a.cfg.DataDir, "share.key")
+	key, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		key = make([]byte, 32)
+		_, err = rand.Read(key)
+		must(err)
+		file, createErr := os.CreateTemp(a.cfg.DataDir, ".share-key-*")
+		must(createErr)
+		defer os.Remove(file.Name())
+		defer file.Close()
+		_, err = file.Write(key)
+		must(err)
+		must(file.Sync())
+		must(file.Close())
+		err = os.Link(file.Name(), path)
+		if os.IsExist(err) {
+			key, err = os.ReadFile(path)
+		}
+	}
+	must(err)
+	if len(key) != 32 {
+		panic("Clé de partage invalide")
+	}
+	return key
+}
+
+// Derive the share link from an independent server key and a random project nonce.
+func (a *App) shareClientLink(q Store, project int64) Row {
+	key := a.shareSigningKey()
+	nonce := str(one(q, "SELECT share_nonce FROM projects WHERE id=?", project)["share_nonce"])
+	if nonce == "" {
+		nonce = randomHex(32)
+		run(q, "UPDATE projects SET share_nonce=? WHERE id=?", nonce, project)
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(nonce))
+	token := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	run(q, "INSERT OR IGNORE INTO client_links(token_hash,project_id) VALUES(?,?)", digest(token), project)
+	return Row{"link": a.cfg.PublicURL + "/r/" + token}
+}
 func revokeClientAccess(q Store, project int64) {
-	run(q, "UPDATE projects SET access_enabled=0 WHERE id=?", project)
+	run(q, "UPDATE projects SET access_enabled=0,share_nonce='' WHERE id=?", project)
 	run(q, "UPDATE client_links SET revoked_at=? WHERE project_id=? AND revoked_at IS NULL", unix(), project)
 	run(q, "DELETE FROM sessions WHERE project_id=?", project)
 	run(q, "DELETE FROM notifications WHERE project_id=? AND status!='sent'", project)
@@ -212,8 +260,8 @@ func (a *App) redeemClientLink(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	token := r.PathValue("token")
-	p := first(a.db, `SELECT p.id,p.client FROM client_links l JOIN projects p ON p.id=l.project_id
- WHERE l.token_hash=? AND l.revoked_at IS NULL AND p.archived=0 AND p.access_enabled=1`, digest(token))
+	p := first(a.db, `SELECT p.id,p.email FROM client_links l JOIN projects p ON p.id=l.project_id
+ WHERE l.token_hash=? AND l.revoked_at IS NULL AND p.access_enabled=1`, digest(token))
 	if len(token) != 43 || p == nil {
 		http.Redirect(w, r, "/projet?access=invalid", http.StatusSeeOther)
 		return
@@ -223,7 +271,7 @@ func (a *App) redeemClientLink(w http.ResponseWriter, r *http.Request) {
 		target += "?document=" + strconv.FormatInt(document, 10)
 	}
 	if r.Method == http.MethodGet {
-		a.issueSession(w, r, Session{Role: "client", Name: str(p["client"]), ProjectID: p["id"]}, unix()+604800)
+		a.issueSession(w, r, Session{Role: "client", Name: str(p["email"]), ProjectID: p["id"]}, unix()+604800)
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

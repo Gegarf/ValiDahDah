@@ -19,7 +19,7 @@ func TestCompleteBackup(t *testing.T) {
 	data := t.TempDir()
 	db := initDB(Config{DataDir: data, AdminPassword: "Mot-de-passe-Test-2026"})
 	defer db.Close()
-	p := insert(db, "INSERT INTO projects(name,client,email,created_at) VALUES(?,?,?,?)", "Projet test", "Client", "client@example.com", now())
+	p := insert(db, "INSERT INTO projects(name,email,created_at) VALUES(?,?,?)", "Projet test", "client@example.com", now())
 	f := insert(db, "INSERT INTO phases(project_id,name,position) VALUES(?,?,?)", p, "Esquisse", 1)
 	storage := "0123456789abcdef0123456789abcdef.pdf"
 	original := []byte("%PDF-1.4 fixture de test")

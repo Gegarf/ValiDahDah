@@ -12,22 +12,20 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 )
 
-const maxPDF = 100 * 1024 * 1024
+const maxPDF = 50 * 1024 * 1024
 
 var storageName = regexp.MustCompile(`^[a-f0-9-]{32,40}\.pdf$`)
 
-func activePhase(q Store, f int64) Row {
-	return one(q, "SELECT f.project_id,p.email FROM phases f JOIN projects p ON p.id=f.project_id WHERE f.id=? AND f.archived=0 AND p.archived=0", f)
+func phaseProjectID(q Store, f int64) int64 {
+	return num(one(q, "SELECT project_id FROM phases WHERE id=?", f)["project_id"])
 }
 func (a *App) registerDocuments(m *http.ServeMux) {
 	m.HandleFunc("POST /api/phases/{id}/documents", a.upload)
-	m.HandleFunc("POST /api/documents/{id}/revisions", a.upload)
 	m.HandleFunc("GET /api/documents/{id}/file", a.pdf)
 	m.HandleFunc("DELETE /api/documents/{id}", a.purgeDocument)
 	m.HandleFunc("GET /api/documents/{id}/annotated", a.annotatedPDF)
@@ -40,19 +38,7 @@ func (a *App) registerDocuments(m *http.ServeMux) {
 }
 func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	revision := r.Pattern == "POST /api/documents/{id}/revisions"
-	destination := func(q Store) (int64, Row, Row) {
-		if !revision {
-			return id, activePhase(q, id), nil
-		}
-		previous := one(q, `SELECT d.phase_id,d.name,d.archived,COALESCE(d.root_id,d.id) AS root_id,d.revision,`+supersededSQL+` AS superseded FROM documents d WHERE d.id=?`, id)
-		if num(previous["archived"]) != 0 || num(previous["superseded"]) != 0 {
-			fail(409, "Déposez la nouvelle révision depuis le dernier PDF actif.")
-		}
-		f := num(previous["phase_id"])
-		return f, activePhase(q, f), previous
-	}
-	func() { a.mu.Lock(); defer a.mu.Unlock(); a.admin(r, true); destination(a.db) }()
+	func() { a.mu.Lock(); defer a.mu.Unlock(); a.admin(r, true); phaseProjectID(a.db, id) }()
 	// Limit concurrent parsing, not other API operations. Stream the multipart upload to disk.
 	select {
 	case a.uploadSlot <- struct{}{}:
@@ -76,8 +62,9 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 			_ = os.Remove(dest)
 		}
 	}()
-	var filename, title string
+	var title string
 	var size int64
+	checksum := sha256.New()
 	uploaded := false
 	fields := 0
 	for {
@@ -97,16 +84,16 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 			if uploaded || part.FileName() == "" {
 				bad("Sélectionnez un seul PDF.")
 			}
-			filename = filepath.Base(part.FileName())
 			uploaded = true
 			out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			must(err)
-			n, copyErr := io.Copy(&limitWriter{w: out, left: maxPDF}, part)
+			n, copyErr := io.Copy(io.MultiWriter(out, checksum), io.LimitReader(part, maxPDF+1))
+			if copyErr != nil || n > maxPDF {
+				_ = out.Close()
+				bad("Envoi interrompu ou PDF limité à 50 Mo.")
+			}
 			syncErr := out.Sync()
 			closeErr := out.Close()
-			if copyErr != nil {
-				bad("Envoi interrompu ou PDF limité à 100 Mo.")
-			}
 			must(syncErr)
 			must(closeErr)
 			size = n
@@ -127,36 +114,24 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	if !uploaded || size == 0 {
 		bad("Sélectionnez un PDF.")
 	}
-	if strings.TrimSpace(title) == "" {
-		title = strings.TrimSuffix(filename, filepath.Ext(filename))
-	}
-	var name string
-	if !revision {
-		name = clean(title, 180)
-	}
+	name := clean(title, 180)
 	pages := countPages(r.Context(), tmp)
-	hash := pdfHash(tmp)
+	hash := hex.EncodeToString(checksum.Sum(nil))
 	// Recheck the session and destination after the upload and CPU-bound validation.
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	u := a.admin(r, true)
-	f, p, previous := destination(a.db)
-	if previous != nil {
-		name = str(previous["name"])
-	}
-	must(os.Rename(tmp, dest))
-	result := transact(a.db, func(q Store) any {
-		var root any
-		number := int64(1)
-		if previous != nil {
-			root, number = num(previous["root_id"]), num(previous["revision"])+1
-			run(q, "UPDATE documents SET locked=1,archived=1 WHERE id=?", id)
-		}
-		d := insert(q, "INSERT INTO documents(phase_id,root_id,revision,name,storage,pages,size,sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?)", f, root, number, name, storage, pages, size, hash, now())
-		audit(q, p["project_id"], u.Name, "PDF ajouté", fmt.Sprintf("%s — Révision %02d", name, number))
-		return Row{"id": d, "name": name, "pages": pages, "revision": number}
-	})
-	stored = true
+	result := func() any {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		u := a.admin(r, true)
+		project := phaseProjectID(a.db, id)
+		must(os.Rename(tmp, dest))
+		result := transact(a.db, func(q Store) any {
+			d := insert(q, "INSERT INTO documents(phase_id,name,storage,pages,size,sha256,created_at) VALUES(?,?,?,?,?,?,?)", id, name, storage, pages, size, hash, now())
+			audit(q, project, u.Name, "PDF ajouté", name)
+			return Row{"id": d, "name": name, "pages": pages}
+		})
+		stored = true
+		return result
+	}()
 	respond(w, 200, result)
 }
 
@@ -170,19 +145,6 @@ func pdfHash(path string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-type limitWriter struct {
-	w    io.Writer
-	left int64
-}
-
-func (l *limitWriter) Write(b []byte) (int, error) {
-	if int64(len(b)) > l.left {
-		return 0, fmt.Errorf("limite PDF")
-	}
-	n, e := l.w.Write(b)
-	l.left -= int64(n)
-	return n, e
-}
 func countPages(ctx context.Context, path string) int {
 	f, err := os.Open(path)
 	must(err)
@@ -208,21 +170,21 @@ func countPages(ctx context.Context, path string) int {
 }
 func (a *App) pdf(w http.ResponseWriter, r *http.Request) {
 	d := pathID(r)
-	storage := func() string {
+	file, storage := func() (*os.File, string) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		s := a.readSession(r)
-		docAccess(a.db, s, d)
-		return str(one(a.db, "SELECT storage FROM documents WHERE id=?", d)["storage"])
+		storage := str(docAccess(a.db, s, d)["storage"])
+		if !storageName.MatchString(storage) {
+			panic("Nom de stockage invalide")
+		}
+		file, err := os.Open(filepath.Join(a.cfg.DataDir, "pdf", storage))
+		if os.IsNotExist(err) {
+			missing()
+		}
+		must(err)
+		return file, storage
 	}()
-	if !storageName.MatchString(storage) {
-		panic("Nom de stockage invalide")
-	}
-	file, err := os.Open(filepath.Join(a.cfg.DataDir, "pdf", storage))
-	if os.IsNotExist(err) {
-		missing()
-	}
-	must(err)
 	defer file.Close()
 	info, err := file.Stat()
 	must(err)
@@ -232,50 +194,31 @@ func (a *App) pdf(w http.ResponseWriter, r *http.Request) {
 }
 func (a *App) getDocument(w http.ResponseWriter, r *http.Request) any {
 	s, d := a.readSession(r), pathID(r)
-	access := docAccess(a.db, s, d)
-	result := one(a.db, "SELECT d.id,d.name,d.pages,d.size,d.created_at,d.locked,d.archived,d.phase_id,f.name AS phase_name,p.name AS project_name FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=?", d)
-	result["project_id"] = access["project_id"]
-	result["revision"], result["root_id"], result["superseded"] = access["revision"], access["root_id"], access["superseded"]
-	if s.Role == "admin" {
-		result["revisions"] = list(a.db, docSummarySQL+" WHERE id=? OR root_id=? ORDER BY d.revision DESC", access["root_id"], access["root_id"])
-	}
+	result := one(a.db, "SELECT d.id,d.name,d.pages,d.size,d.created_at,"+reviewLockedSQL+" AS locked,d.phase_id,f.name AS phase_name,p.name AS project_name,p.id AS project_id,CAST(d.review_version AS TEXT) AS version FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=?", d)
+	projectAccess(a.db, s, num(result["project_id"]))
 	result["comments"] = documentComments(a.db, d, s, reviewerKey(r, s))
-	result["version"] = reviewVersion(a.db, d)
 	result["decisions"] = list(a.db, "SELECT * FROM decisions WHERE document_id=? ORDER BY id DESC", d)
 	return result
 }
 func (a *App) patchDoc(w http.ResponseWriter, r *http.Request) any {
 	s, d, b := a.admin(r, true), pathID(r), body(w, r)
+	for key := range b {
+		if key != "name" && key != "phase_id" {
+			bad("Paramètre de document invalide.")
+		}
+	}
 	access := docAccess(a.db, s, d)
 	p := access["project_id"]
 	return transact(a.db, func(q Store) any {
-		if num(access["superseded"]) != 0 {
-			fail(409, "Cette ancienne révision est conservée dans l’historique.")
-		}
 		if v, ok := b["name"]; ok {
 			run(q, "UPDATE documents SET name=? WHERE id=?", clean(v, 180), d)
 		}
-		if v, ok := b["locked"]; ok {
-			lock := boolean(v)
-			if lock == 1 {
-				checkVersion(q, d, b)
-			}
-			run(q, "UPDATE documents SET locked=?,review_version=review_version+1 WHERE id=?", lock, d)
-			action := "PDF déverrouillé"
-			if lock == 1 {
-				action = "PDF verrouillé"
-			}
-			audit(q, p, s.Name, action, fmt.Sprintf("Document %d", d))
-		}
-		if v, ok := b["archived"]; ok {
-			run(q, "UPDATE documents SET archived=? WHERE id=?", boolean(v), d)
-		}
 		if v, ok := b["phase_id"]; ok {
 			f := integer(v, 1, 9007199254740991)
-			if first(q, "SELECT 1 FROM phases WHERE id=? AND project_id=? AND archived=0", f, p) == nil {
+			if first(q, "SELECT 1 FROM phases WHERE id=? AND project_id=?", f, p) == nil {
 				bad("Phase invalide.")
 			}
-			run(q, "UPDATE documents SET phase_id=? WHERE id=? OR root_id=?", f, access["root_id"], access["root_id"])
+			run(q, "UPDATE documents SET phase_id=? WHERE id=?", f, d)
 		}
 		audit(q, p, s.Name, "Document modifié", fmt.Sprintf("Document %d", d))
 		return ok()
@@ -317,7 +260,7 @@ func reviewVersion(q Store, d int64) string {
 }
 func checkVersion(q Store, d int64, b Row) {
 	if version, ok := b["version"]; ok && version != reviewVersion(q, d) {
-		fail(409, "La relecture a changé. Actualisez le document avant de continuer.")
+		fail(409, "La relecture a changé. Fermez puis rouvrez cette fenêtre avant de continuer.")
 	}
 }
 func touchReview(q Store, d int64) {
@@ -337,7 +280,7 @@ func addComment(q Store, s Session, key string, d int64, access, b Row) int64 {
 	if s.Role == "client" {
 		owner = key
 		if page == 0 && first(q, "SELECT 1 FROM comments WHERE document_id=? AND role='client' AND page=0", d) != nil {
-			fail(409, "Un commentaire général existe déjà pour cette révision. Modifiez-le.")
+			fail(409, "Un commentaire général existe déjà pour ce document. Modifiez-le.")
 		}
 	}
 	c := insert(q, "INSERT INTO comments(document_id,page,x,y,body,author,role,owner_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", d, page, x, y, clean(b["body"], 6000), s.Name, s.Role, owner, now())
@@ -386,33 +329,26 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) any {
 	s, d, b := a.auth(r, true), pathID(r), body(w, r)
 	return transact(a.db, func(q Store) any {
 		access := reviewAccess(q, s, d)
-		if num(access["superseded"]) != 0 {
-			fail(409, "Cette ancienne révision est conservée dans l’historique.")
-		}
 		status := str(b["status"])
 		if (s.Role == "client" && status != "submitted") || (s.Role == "admin" && status != "acknowledged") {
 			bad("Décision invalide.")
 		}
-		if s.Role == "admin" && (b["version"] == nil || num(access["locked"]) != 0) {
-			fail(409, "Actualisez ou déverrouillez la relecture avant de répondre.")
+		if s.Role == "admin" && b["version"] == nil {
+			fail(409, "La version de la relecture est requise.")
 		}
 		checkVersion(q, d, b)
-		if s.Role == "client" && first(q, "SELECT 1 FROM decisions WHERE document_id=? AND status='submitted'", d) != nil {
-			fail(409, "La relecture a déjà été envoyée.")
-		}
 		note := optionalText(b["note"], 4000)
+		if status == "submitted" {
+			note = "Document et commentaires validés"
+		}
 		if status == "acknowledged" && note == "" {
-			note = "Vos remarques ont été prises en compte par le studio."
+			note = "Vos remarques ont été prises en compte par " + studioName(q) + "."
 		}
 		run(q, "INSERT INTO decisions(document_id,status,author,role,created_at,note) VALUES(?,?,?,?,?,?)", d, status, s.Name, s.Role, now(), note)
-		touchReview(q, d)
+		run(q, "UPDATE documents SET locked=1,review_version=review_version+1 WHERE id=?", d)
 		action := "Relecture envoyée"
 		if status == "acknowledged" {
-			if num(access["archived"]) != 0 {
-				fail(409, "Ce document est archivé.")
-			}
-			run(q, "UPDATE documents SET locked=1 WHERE id=?", d)
-			action = "Retour du studio et verrouillage"
+			action = "Retour administrateur et verrouillage"
 		}
 		audit(q, access["project_id"], s.Name, action, fmt.Sprintf("Document %d", d))
 		return ok()
