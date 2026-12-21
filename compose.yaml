@@ -1,0 +1,28 @@
+services:
+  validahdah:
+    build: .
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-8088}}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      HOST: 0.0.0.0
+      PORT: "8088"
+      DATA_DIR: /var/lib/validahdah-go/data
+      UPDATE_ENABLED: "0"
+    ports:
+      - "127.0.0.1:${PORT:-8088}:8088"
+    volumes:
+      - data:/var/lib/validahdah-go
+      - backups:/var/backups/validahdah-go
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,nosuid,nodev,noexec
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  data:
+  backups:

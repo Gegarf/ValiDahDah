@@ -1,5 +1,11 @@
 # Historique
 
+## 0.8.7 — Déploiement Docker
+
+- Installation supplémentaire avec Docker Compose, image autonome et volumes persistants pour les données et les copies techniques.
+- Mise à jour Docker par reconstruction de l’image depuis une release stable, avec sauvegarde vérifiée et restauration sur le serveur.
+- Guide d’installation commun aux déploiements Docker et systemd.
+
 ## 0.8.6 — Relecture client et suivi des e-mails
 
 - Statut « À valider » et historique des e-mails harmonisés.

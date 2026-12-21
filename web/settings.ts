@@ -92,7 +92,7 @@ function updatePanel(s: Settings) {
           busy || u.status !== "available" ? "disabled" : "",
         ) +
         '</div><small style="display:block;margin-top:8px">Vérification sur demande. Installation sur confirmation, avec sauvegarde préalable.</small>'
-      : '<div class="rule"></div><div class="warning">Le service de mise à jour n’est pas activé. Configurez votre dépôt GitHub lors de l’installation systemd (voir le guide).</div>')
+      : '<div class="rule"></div><div class="info">Les mises à jour sont gérées sur le serveur. Consultez le guide d’installation.</div>')
   );
 }
 

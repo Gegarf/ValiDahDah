@@ -1,0 +1,26 @@
+# Only source files and vendored frontend assets are sent to the builder.
+**
+!Dockerfile
+!go.mod
+!go.sum
+!*.go
+!schema.sql
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.web.json
+!vite.config.ts
+!web/
+!web/**
+!public/
+!public/assets/
+!public/assets/**
+!THIRD_PARTY_LICENSES/
+!THIRD_PARTY_LICENSES/**
+**/.env*
+**/*.key
+**/*.pem
+**/*.pdf
+**/*.PDF
+**/smtp.json
+**/*.sqlite*
