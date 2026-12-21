@@ -1,12 +1,16 @@
 name: Tests et distribution des versions stables
+
 on:
   push:
     branches: [main]
-    tags: ["v*.*.*"]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -28,14 +32,17 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - run: npm run test:supervisor
-  release:
+
+  release-assets:
     needs: test
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release' && github.event.action == 'published'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -46,26 +53,40 @@ jobs:
           cache: true
       - run: npm ci
       - run: npm run build:web
+
       - name: Exécutables Linux autonomes et empreintes
         shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          tag="$GITHUB_REF_NAME"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          set -euo pipefail
+          tag="${RELEASE_TAG:-}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Tag ignoré ou hors format vX.Y.Z : '$tag'" >&2
+            exit 1
+          }
           version="${tag#v}"
-          [[ "$(node -p 'require("./package.json").version')" == "$version" ]]
+
+          for path in deploy README.md .env.example THIRD_PARTY_LICENSES; do
+            [[ -e "$path" ]] || { echo "Manquant : $path" >&2; exit 1; }
+          done
+
           mkdir -p release
           for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=$version" -o "release/validahdah-linux-$arch" .
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build \
+              -buildvcs=false -trimpath \
+              -ldflags "-s -w -X main.version=$version" \
+              -o "release/validahdah-linux-$arch" .
           done
+
           tar -czf release/validahdah-install.tar.gz deploy README.md .env.example THIRD_PARTY_LICENSES
           (cd release && sha256sum validahdah-linux-amd64 validahdah-linux-arm64 validahdah-install.tar.gz > SHA256SUMS)
-      - name: Publier la GitHub Release stable
+
+      - name: Joindre les artefacts à la release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         shell: bash
         run: |
-          # Tags immuables : refuser de réécrire les assets d'une release existante.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Une publication portant ce numéro existe déjà. Créez un nouveau tag."; exit 1
-          fi
-          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "ValiDahDah $GITHUB_REF_NAME" --generate-notes --latest
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" release/* --clobber
