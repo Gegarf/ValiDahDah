@@ -9,6 +9,7 @@ import (
 var defaultPhases = []string{"Esquisse", "Avant-projet", "Projet", "Administratif", "Consultation des entreprises", "Chantier", "Réception"}
 
 const projectSummarySQL = `SELECT p.id,p.name,p.client,p.email,p.description,p.created_at,p.archived,p.access_enabled,
+ (SELECT COUNT(*) FROM documents d JOIN phases f ON d.phase_id=f.id WHERE f.project_id=p.id AND p.archived=0 AND p.access_enabled=1 AND f.archived=0 AND d.archived=0 AND d.locked=0 AND NOT EXISTS(SELECT 1 FROM decisions s WHERE s.document_id=d.id AND s.status='submitted')) AS awaiting_client,
 (SELECT COUNT(*) FROM phases f WHERE f.project_id=p.id AND f.archived=0) AS phases,
 (SELECT COUNT(*) FROM documents d JOIN phases f ON d.phase_id=f.id WHERE f.project_id=p.id AND d.archived=0 AND f.archived=0) AS documents,
 (SELECT COUNT(*) FROM comments m JOIN documents d ON m.document_id=d.id JOIN phases f ON f.id=d.phase_id WHERE f.project_id=p.id AND d.archived=0 AND f.archived=0) AS comments
@@ -116,7 +117,7 @@ func (a *App) createProject(w http.ResponseWriter, r *http.Request) any {
 	})
 }
 func (a *App) getProject(w http.ResponseWriter, r *http.Request) any {
-	s, p := a.auth(r, false), pathID(r)
+	s, p := a.readSession(r), pathID(r)
 	projectAccess(a.db, s, p)
 	project := one(a.db, "SELECT id,name,client,description,created_at,archived FROM projects WHERE id=?", p)
 	if s.Role == "admin" {

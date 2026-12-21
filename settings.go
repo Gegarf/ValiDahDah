@@ -43,6 +43,7 @@ func (a *App) registerSettings(m *http.ServeMux) {
 	a.route(m, "POST /api/admin/password", a.changeAdminPassword)
 	a.route(m, "GET /api/settings/smtp", a.getSMTP)
 	a.route(m, "PATCH /api/settings/smtp", a.saveSMTP)
+	m.HandleFunc("POST /api/settings/smtp/test", a.testSMTP)
 	a.route(m, "PATCH /api/settings/name", func(w http.ResponseWriter, r *http.Request) any {
 		s := a.admin(r, true)
 		name := clean(body(w, r)["name"], 80)
@@ -94,6 +95,27 @@ func (a *App) registerSettings(m *http.ServeMux) {
 			run(q, "INSERT INTO notifications(project_id,document_id,email,kind,created_at) VALUES(?,?,?,?,?)", d["project_id"], id, p["email"], kind, now())
 			return ok()
 		})
+	})
+	a.route(m, "GET /api/documents/{id}/email-preview", func(w http.ResponseWriter, r *http.Request) any {
+		s, id := a.admin(r, false), pathID(r)
+		d := docAccess(a.db, s, id)
+		if num(d["superseded"]) != 0 || num(d["archived"]) != 0 {
+			fail(409, "Document indisponible.")
+		}
+		n := one(a.db, "SELECT d.name AS doc,p.name AS project,p.email FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=?", id)
+		t := emailTemplates(a.db)
+		switch r.URL.Query().Get("kind") {
+		case "document":
+			n["subject"], n["body"] = t.DocumentSubject, t.DocumentBody
+		case "reminder":
+			n["subject"], n["body"] = t.ReminderSubject, t.ReminderBody
+		default:
+			bad("Modèle invalide.")
+		}
+		n["link"] = a.cfg.PublicURL + "/r/[lien privé généré à l’envoi]"
+		subject, message := renderMail(n, portalName(a.db))
+		n["subject"], n["body"] = subject, message
+		return n
 	})
 	a.route(m, "GET /api/projects/{id}/notifications", func(w http.ResponseWriter, r *http.Request) any {
 		s, id := a.admin(r, false), pathID(r)

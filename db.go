@@ -25,7 +25,7 @@ import (
 var schema string
 
 const databaseName = "validahdah-go.sqlite3"
-const schemaVersion = 9
+const schemaVersion = 10
 
 type Row map[string]any
 

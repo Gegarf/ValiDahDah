@@ -112,3 +112,11 @@ dialog{border-radius:2px;border-color:#e6ded5;box-shadow:0 20px 80px #02020222}d
 
 .phase-choices{border:1px solid var(--line);margin:0;padding:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}.phase-choices legend{font-weight:600;padding:0 6px}.phase-choices .check{margin:0}.phase-choices .check input{width:auto;flex:none}.form details summary{cursor:pointer}.form details[open] summary{margin-bottom:8px}@media(max-width:560px){.phase-choices{grid-template-columns:1fr}}
 .general-comment{flex:none;max-height:30%;overflow:auto;padding:12px 12px 0;border-bottom:1px solid var(--line)}
+/* Téléversement et filtres de projets. */
+.upload-zone{border:1px dashed var(--line);background:#faf9f5;padding:16px;cursor:pointer;transition:background .15s}
+.upload-zone.dragging{background:#fff4d6;border-color:#a1732c}
+#uploadProgress{width:100%;height:12px;accent-color:#a1732c}
+#uploadStatus{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+#projectFilter{min-height:36px;border:1px solid var(--line);background:white;color:var(--ink);padding:6px 10px}
+@media(max-width:560px){.section-head>.row{flex-wrap:wrap}}
+.phase.dragging{outline:2px dashed #a1732c;outline-offset:2px;background:#fff4d6}

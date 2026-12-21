@@ -183,6 +183,24 @@ async function run() {
   assert.equal(gp.phases.length, 1);
   assert.equal(gp.phases[0].documents.length, 1);
   assert.equal(gp.phases[0].documents[0].id, d.id);
+  const preview = await admin.call("/projects/" + p.id + "?preview=" + p.id);
+  assert.deepEqual(preview, gp);
+  const previewDoc = await admin.call(
+    "/documents/" + d.id + "?preview=" + p.id,
+  );
+  assert.equal(previewDoc.revisions, undefined);
+  await admin.call(
+    "/documents/" + d.id + "/comments?preview=" + p.id,
+    "POST",
+    { body: "Aperçu" },
+    403,
+  );
+  await admin.call(
+    "/projects/" + p.id + "/export?preview=" + p.id,
+    "GET",
+    undefined,
+    403,
+  );
   await guest.call("/documents/" + d.id + "/file");
   await guest.call("/projects", "GET", undefined, 403);
   await guest.call("/settings/smtp", "GET", undefined, 403);
@@ -197,6 +215,18 @@ async function run() {
   const smtp = await admin.call("/settings/smtp");
   assert.equal(smtp.has_password, true);
   assert.equal(smtp.password, undefined);
+  await guest.call(
+    "/settings/smtp/test",
+    "POST",
+    { email: "studio@example.com" },
+    403,
+  );
+  await admin.call(
+    "/settings/smtp/test",
+    "POST",
+    { email: "studio@example.com" },
+    400,
+  );
   await guest.call("/phases/" + phase.id, "PATCH", { name: "interdit" }, 403);
   await guest.call("/projects/" + p.id + "/regenerate-link", "POST", {}, 403);
   let otherP = await admin.call("/projects", "POST", {

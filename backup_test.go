@@ -39,6 +39,31 @@ func TestCompleteBackup(t *testing.T) {
 	if err := verifyBackup(output); err != nil {
 		t.Fatal(err)
 	}
+	staging := t.TempDir()
+	if err := restoreBackup(output, staging); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := os.ReadFile(filepath.Join(staging, "pdf", storage))
+	if err != nil || string(staged) != string(original) || restoreBackup(output, staging) == nil {
+		t.Fatal("restauration ou refus d’écrasement incorrect")
+	}
+	for _, orphan := range []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pdf.part"} {
+		if err := os.WriteFile(filepath.Join(data, "pdf", orphan), []byte("orphelin"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &App{cfg: Config{DataDir: data}, db: db}
+	release := lockDataFiles(data, true)
+	a.removeOrphanedPDFs()
+	release()
+	for _, orphan := range []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pdf.part"} {
+		if _, err := os.Stat(filepath.Join(data, "pdf", orphan)); !os.IsNotExist(err) {
+			t.Fatal("PDF orphelin encore présent")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(data, "pdf", storage)); err != nil {
+		t.Fatal("PDF référencé supprimé")
+	}
 	file, err := os.Open(output)
 	if err != nil {
 		t.Fatal(err)

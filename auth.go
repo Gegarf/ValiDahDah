@@ -19,6 +19,9 @@ func (s Session) public() Row {
 	return Row{"role": s.Role, "name": s.Name, "csrf": s.CSRF, "project_id": s.ProjectID}
 }
 func (a *App) auth(r *http.Request, write bool) Session {
+	if write && r.URL.Query().Has("preview") {
+		forbidden()
+	}
 	cookie, err := r.Cookie("vali_session")
 	if err != nil || len(cookie.Value) != 64 {
 		fail(401, "Connexion requise.")
@@ -36,8 +39,21 @@ func (a *App) auth(r *http.Request, write bool) Session {
 }
 func (a *App) admin(r *http.Request, write bool) Session {
 	s := a.auth(r, write)
-	if s.Role != "admin" {
+	if s.Role != "admin" || r.URL.Query().Has("preview") {
 		forbidden()
+	}
+	return s
+}
+
+// Preview uses the same visibility rules as a client, without issuing a client session.
+func (a *App) readSession(r *http.Request) Session {
+	s := a.auth(r, false)
+	if s.Role == "admin" && r.URL.Query().Has("preview") {
+		id, err := strconv.ParseInt(r.URL.Query().Get("preview"), 10, 64)
+		if err != nil || id <= 0 {
+			bad("Projet invalide.")
+		}
+		s.Role, s.ProjectID = "client", id
 	}
 	return s
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -58,6 +59,26 @@ func (a *App) removeDeletedFiles() int {
 		}
 	}
 	return int(num(one(a.db, "SELECT COUNT(*) AS count FROM pending_file_deletions")["count"]))
+}
+
+// Called with the exclusive files lock, which also protects active uploads.
+func (a *App) removeOrphanedPDFs() {
+	dir := filepath.Join(a.cfg.DataDir, "pdf")
+	entries, err := os.ReadDir(dir)
+	must(err)
+	referenced := make(map[string]bool)
+	for _, row := range list(a.db, "SELECT storage FROM documents") {
+		referenced[str(row["storage"])] = true
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !storageName.MatchString(strings.TrimSuffix(name, ".part")) || referenced[name] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Print("Nettoyage d’un PDF orphelin impossible")
+		}
+	}
 }
 
 func (a *App) purge(w http.ResponseWriter, r *http.Request, scope string) {
@@ -126,6 +147,7 @@ func (a *App) fileDeletionWorker(ctx context.Context) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			a.removeDeletedFiles()
+			a.removeOrphanedPDFs()
 		}()
 		select {
 		case <-ctx.Done():

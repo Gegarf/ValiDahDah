@@ -1,5 +1,13 @@
 # Historique
 
+## 0.7.0 — Installation, relecture et fiabilité
+- Installation en une commande depuis la dernière GitHub Release stable (SHA-256), configuration serveur interactive et unifiée, réédition des paramètres à chaque relance.
+- Initialisation unique du mot de passe administrateur depuis le navigateur et restauration serveur vérifiée.
+- Filtres de projets, dépôt multiple de PDF avec progression, aperçu client en lecture seule et export ZIP organisé par phase et document.
+- Prévisualisation des e-mails et test SMTP depuis l’administration.
+- Nettoyage des fichiers PDF orphelins et vérifications automatiques avant publication.
+- Chargement différé du lecteur PDF et organisation du frontend par fonctionnalité.
+
 ## 0.6.1 — Première connexion et gestion des accès
 - Initialisation unique du mot de passe administrateur depuis le navigateur, y compris à l'adresse HTTPS publique, sans tunnel SSH.
 - Suppression des anciens mécanismes de configuration du compte et schéma SQLite initial 9. Les bases des versions précédentes sont refusées sans modification.

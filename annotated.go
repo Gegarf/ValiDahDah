@@ -148,7 +148,7 @@ func (a *App) annotatedPDF(w http.ResponseWriter, r *http.Request) {
 	func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		s := a.auth(r, false)
+		s := a.readSession(r)
 		docAccess(a.db, s, id)
 		doc = one(a.db, "SELECT id,storage,sha256,revision FROM documents WHERE id=?", id)
 		remarks = documentComments(a.db, id, s, "")

@@ -117,6 +117,66 @@ try {
     .getByRole("button", { name: "Envoyer et verrouiller", exact: true })
     .click();
   await a.getByRole("button", { name: "Déverrouiller", exact: true }).waitFor();
+  // Dépôt multiple, aperçu client sans changement de session, prévisualisation d'e-mail.
+  await a.getByRole("button", { name: "Retour au projet" }).click();
+  const dragFiles = await a.evaluateHandle((bytes) => {
+    const data = new DataTransfer();
+    for (const name of ["Détail A.pdf", "Détail B.pdf"])
+      data.items.add(
+        new File([new Uint8Array(bytes)], name, { type: "application/pdf" }),
+      );
+    return data;
+  }, Array.from(samplePDF()));
+  await a
+    .locator(".phase")
+    .first()
+    .dispatchEvent("drop", { dataTransfer: dragFiles });
+  await dragFiles.dispose();
+  await a
+    .getByRole("button", { name: "Téléverser le PDF", exact: true })
+    .click();
+  await a.locator(".doc-row").filter({ hasText: "Détail A" }).waitFor();
+  await a.locator(".doc-row").filter({ hasText: "Détail B" }).waitFor();
+  const previewPromise = a.context().waitForEvent("page");
+  await a.getByRole("link", { name: "Aperçu client", exact: true }).click();
+  const preview = await previewPromise;
+  await preview.getByRole("heading", { name: "Documents partagés" }).waitFor();
+  if (
+    await preview
+      .getByRole("heading", { name: "Réception", exact: true })
+      .count()
+  )
+    throw Error("Une phase vide est visible dans l'aperçu");
+  await preview.locator(".doc-row").filter({ hasText: "Détail A" }).click();
+  await preview.locator("canvas.page-canvas").waitFor();
+  if (
+    (await preview.locator("#commentBody").count()) ||
+    (await preview
+      .getByRole("button", { name: "Valider la relecture" })
+      .count())
+  )
+    throw Error("L’aperçu permet de modifier la relecture");
+  await preview.getByRole("link", { name: "Retour à l’accueil" }).click();
+  await preview.getByRole("heading", { name: "Documents partagés" }).waitFor();
+  await preview.close();
+  await a.locator(".doc-row").filter({ hasText: "Détail A" }).click();
+  await a.locator("canvas.page-canvas").waitFor();
+  await a.getByRole("button", { name: "E-mail", exact: true }).click();
+  await a.locator("#mailPreview strong").filter({ hasText: "Nouveau document" }).waitFor();
+  await a.locator("dialog select[name=kind]").selectOption("reminder");
+  await a.locator("#mailPreview strong").filter({ hasText: "Rappel Détail A" }).waitFor();
+  await a.getByRole("button", { name: "Annuler", exact: true }).click();
+  await a.getByRole("link", { name: "Retour à l’accueil" }).click();
+  await a.locator("#projectFilter").selectOption("client");
+  await a.locator(".proj").filter({ hasText: "Projet navigateur" }).waitFor();
+  await a.locator("#projectFilter").selectOption("archived");
+  if (await a.locator(".proj").filter({ hasText: "Projet navigateur" }).count())
+    throw Error("Le filtre Archives affiche un projet actif");
+  await a.locator("#projectFilter").selectOption("all");
+  await a.locator(".proj").filter({ hasText: "Projet navigateur" }).click();
+  await a.locator(".doc-row").filter({ hasText: "Plan UI" }).click();
+  await a.getByRole("button", { name: "Déverrouiller", exact: true }).waitFor();
+  console.log("Dépôt multiple, aperçu et aperçu d’e-mail : OK");
   const ctx = await browser.newContext({
     viewport: { width: 1440, height: 950 },
   });

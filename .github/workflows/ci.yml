@@ -1,15 +1,37 @@
 name: Build release assets
 
 on:
+  push:
+  pull_request:
   release:
     types: [published]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run check
+
   build-release:
-    if: github.event.action == 'published' && !github.event.release.prerelease
+    needs: checks
+    if: github.event_name == 'release' && github.event.action == 'published' && !github.event.release.prerelease
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,7 +82,8 @@ jobs:
           done
 
           tar -czf release/validahdah-install.tar.gz deploy README.md .env.example THIRD_PARTY_LICENSES
-          (cd release && sha256sum validahdah-linux-amd64 validahdah-linux-arm64 validahdah-install.tar.gz > SHA256SUMS)
+          cp deploy/bootstrap.sh release/validahdah-install.sh
+          (cd release && sha256sum validahdah-linux-amd64 validahdah-linux-arm64 validahdah-install.tar.gz validahdah-install.sh > SHA256SUMS)
 
       - name: Joindre les artefacts à la release
         env:

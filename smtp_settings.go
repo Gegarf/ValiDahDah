@@ -65,3 +65,24 @@ func (a *App) saveSMTP(w http.ResponseWriter, r *http.Request) any {
 	audit(a.db, nil, u.Name, "Configuration SMTP modifiée", "Paramètres enregistrés")
 	return ok()
 }
+
+func (a *App) testSMTP(w http.ResponseWriter, r *http.Request) {
+	var cfg smtpSettings
+	var name, recipient string
+	func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.admin(r, true)
+		recipient = email(body(w, r)["email"])
+		cfg = a.cfg.smtpSettings()
+		if cfg.Host == "" {
+			bad("Configurez SMTP avant le test.")
+		}
+		name = portalName(a.db)
+		throttle(a.db, "smtp-test", 5)
+	}()
+	if err := sendSMTP(cfg, recipient, name+" — Test SMTP", "Message de test du portail "+name+"."); err != nil {
+		fail(502, "Échec SMTP : vérifiez les paramètres du serveur et les certificats.")
+	}
+	respond(w, 200, ok())
+}

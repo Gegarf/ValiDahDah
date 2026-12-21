@@ -105,6 +105,16 @@ func createBackup(dataDir, output string) (err error) {
 
 // Test a restoration in an isolated directory; never replace live data.
 func verifyBackup(path string) (err error) {
+	temp, err := os.MkdirTemp(filepath.Dir(path), ".restore-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	return restoreBackup(path, temp)
+}
+
+// Restore into an empty staging directory. Never replace an active database.
+func restoreBackup(path, temp string) (err error) {
 	defer func() {
 		if e := recover(); e != nil {
 			err = fmt.Errorf("contrôle de sauvegarde : %v", e)
@@ -120,11 +130,13 @@ func verifyBackup(path string) (err error) {
 		return err
 	}
 	defer gz.Close()
-	temp, err := os.MkdirTemp(filepath.Dir(path), ".restore-check-")
+	contents, err := os.ReadDir(temp)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(temp)
+	if len(contents) != 0 {
+		return fmt.Errorf("le dossier de restauration doit être vide")
+	}
 	must(os.Mkdir(filepath.Join(temp, "pdf"), 0700))
 	tr := tar.NewReader(gz)
 	entries := map[string]int64{}

@@ -22,8 +22,8 @@ import (
 	"time"
 )
 
-// Version is set by the release build (go build -ldflags '-X main.version=0.6.1').
-var version = "0.6.1"
+// Version is set by the release build (go build -ldflags '-X main.version=0.7.0').
+var version = "0.7.0"
 
 //go:embed all:dist/web
 var webFiles embed.FS
@@ -175,6 +175,11 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == "verify-backup" {
 		must(verifyBackup(os.Args[2]))
 		fmt.Println("Restauration de contrôle réussie : SQLite et PDF vérifiés.")
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "restore-backup" {
+		must(restoreBackup(os.Args[2], os.Args[3]))
+		fmt.Println("Restauration vérifiée dans le dossier de préparation.")
 		return
 	}
 	if len(os.Args) == 3 && os.Args[1] == "test-smtp" {

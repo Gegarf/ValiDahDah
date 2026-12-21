@@ -60,6 +60,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(429, "Un téléversement est déjà en cours. Réessayez dans quelques instants.")
 	}
+	defer lockDataFiles(a.cfg.DataDir, false)()
 	r.Body = http.MaxBytesReader(w, r.Body, maxPDF+128*1024)
 	multi, err := r.MultipartReader()
 	if err != nil {
@@ -210,7 +211,7 @@ func (a *App) pdf(w http.ResponseWriter, r *http.Request) {
 	storage := func() string {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		s := a.auth(r, false)
+		s := a.readSession(r)
 		docAccess(a.db, s, d)
 		return str(one(a.db, "SELECT storage FROM documents WHERE id=?", d)["storage"])
 	}()
@@ -230,7 +231,7 @@ func (a *App) pdf(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, storage, info.ModTime(), file)
 }
 func (a *App) getDocument(w http.ResponseWriter, r *http.Request) any {
-	s, d := a.auth(r, false), pathID(r)
+	s, d := a.readSession(r), pathID(r)
 	access := docAccess(a.db, s, d)
 	result := one(a.db, "SELECT d.id,d.name,d.pages,d.size,d.created_at,d.locked,d.archived,d.phase_id,f.name AS phase_name,p.name AS project_name FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=?", d)
 	result["project_id"] = access["project_id"]

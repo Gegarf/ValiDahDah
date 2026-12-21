@@ -6,14 +6,19 @@ DATA=/var/lib/validahdah-go
 CONTROL=/var/lib/validahdah-go-control
 BASE=/opt/validahdah-go
 BACKUPS=/var/backups/validahdah-go
-[[ -r "$ETC/deploy.conf" ]] || exit 0
-source "$ETC/deploy.conf"
+[[ -r "$ETC/app.env" ]] || exit 0
+exec 9>"$CONTROL/maintenance.lock"
+flock -n 9 || exit 0
+source "$(dirname -- "$0")/read-config.sh"
+REPOSITORY=$(config_value "$ETC/app.env" REPOSITORY)
+PORT=$(config_value "$ETC/app.env" PORT)
+ARCH=$(config_value "$ETC/app.env" ARCH)
+KEEP_BACKUP_DAYS=$(config_value "$ETC/app.env" KEEP_BACKUP_DAYS)
 [[ "$REPOSITORY" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && "$PORT" =~ ^[0-9]{1,5}$ ]]
+(( 10#$PORT >= 1024 && 10#$PORT <= 65535 ))
 [[ "$ARCH" == amd64 || "$ARCH" == arm64 ]]
 [[ "$KEEP_BACKUP_DAYS" =~ ^[0-9]{1,4}$ ]]
 repo="https://github.com/$REPOSITORY"
-exec 9>"$CONTROL/maintenance.lock"
-flock -n 9 || exit 0
 valid_tag(){ [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 current_tag(){
  local target

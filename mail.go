@@ -104,10 +104,15 @@ func emailTemplates(q Store) EmailTemplates {
 	return t
 }
 
-func sendMail(c smtpSettings, n Row, name string) error {
+func renderMail(n Row, name string) (string, string) {
 	replace := strings.NewReplacer("{portail}", name, "{projet}", str(n["project"]), "{document}", str(n["doc"]), "{lien}", str(n["link"]))
 	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(replace.Replace(str(n["subject"])))
 	message := replace.Replace(str(n["body"]))
+	return subject, message
+}
+
+func sendMail(c smtpSettings, n Row, name string) error {
+	subject, message := renderMail(n, name)
 	return sendSMTP(c, str(n["email"]), subject, message)
 }
 

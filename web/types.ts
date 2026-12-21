@@ -19,6 +19,7 @@ export interface ProjectSummary extends ProjectBase {
   phases: number;
   documents: number;
   comments: number;
+  awaiting_client: number;
 }
 export interface ReviewAlert {
   decision_id: number;

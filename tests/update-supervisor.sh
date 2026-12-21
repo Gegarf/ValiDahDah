@@ -5,11 +5,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp"/{etc,data,control,base/releases,backups,bin}
 sed -e "s|^ETC=.*|ETC=$tmp/etc|" -e "s|^DATA=.*|DATA=$tmp/data|" -e "s|^CONTROL=.*|CONTROL=$tmp/control|" -e "s|^BASE=.*|BASE=$tmp/base|" -e "s|^BACKUPS=.*|BACKUPS=$tmp/backups|" deploy/maintenance.sh > "$tmp/maintenance.sh"
-cat > "$tmp/etc/deploy.conf" <<'EOT'
+cp deploy/read-config.sh "$tmp/"
+cat > "$tmp/etc/app.env" <<'EOT'
 REPOSITORY=studio/validahdah
 PORT=8088
 ARCH=amd64
 KEEP_BACKUP_DAYS=14
+ADMIN_PASSWORD=$(touch "$MOCK_DIR/config-executed")
 EOT
 export MOCK_DIR="$tmp" PATH="$tmp/bin:$PATH"
 mkdir -p "$tmp/base/releases/v0.5.0"
@@ -75,6 +77,7 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*
 bash "$tmp/maintenance.sh"
 [[ ! -e "$tmp/control/status.json" ]]
+[[ ! -e "$tmp/config-executed" ]]
 touch "$tmp/data/update-check-request"; bash "$tmp/maintenance.sh"
 grep -q '"status": "available"' "$tmp/control/status.json"
 [[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.5.0 ]]
