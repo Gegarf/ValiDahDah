@@ -155,6 +155,15 @@ try {
   assert.equal(rejectedDeletion.status, 403);
   console.log("Protection CSRF : OK");
   const fixture = JSON.parse(await readFile(env.TEST_FIXTURE, "utf8"));
+  const documentSummary = async () => {
+    const project = await fetch(base + "/api/projects/" + fixture.p.id, {
+      headers: { Cookie: cookie },
+    }).then((r) => r.json());
+    return project.phases
+      .flatMap((f) => f.documents)
+      .find((d) => d.id === fixture.d.id);
+  };
+  assert.equal((await documentSummary()).email_sent, 0);
   const before = await fetch(
     base + "/api/documents/" + fixture.d.id + "/email-preview",
     { headers: { Cookie: cookie } },
@@ -182,6 +191,7 @@ try {
     { headers: { Cookie: cookie } },
   ).then((r) => r.json());
   assert.equal(after.kind, "reminder");
+  assert.equal((await documentSummary()).email_sent, 1);
   console.log("Sélection automatique du modèle de relance : OK");
   const range = await fetch(base + "/api/documents/" + fixture.d.id + "/file", {
     headers: { Cookie: cookie, Range: "bytes=0-7" },

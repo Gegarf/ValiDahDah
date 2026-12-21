@@ -1,5 +1,11 @@
 # Historique
 
+## 0.8.6 — Relecture client et suivi des e-mails
+
+- Statut « À valider » et historique des e-mails harmonisés.
+- Bouton E-mail orange après un envoi réussi pour le document.
+- Remarques client exclusivement associées à des repères sur le PDF et avis global facultatif lors de la validation définitive.
+
 ## 0.8.5 — Chronologie et actions de relecture
 
 - Envois d’e-mails désactivés pour les PDF dont la relecture est terminée, avec annulation des envois encore en attente.

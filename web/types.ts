@@ -36,6 +36,7 @@ export interface DocumentSummary {
   locked: number;
   comments: number;
   status: ReviewStatus;
+  email_sent?: number;
 }
 export interface Phase {
   id: number;

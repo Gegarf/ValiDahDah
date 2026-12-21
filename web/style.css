@@ -18,8 +18,8 @@ h2{font-size:21px;letter-spacing:.035em}h3{font-size:15px;letter-spacing:.025em}
 .btn:hover:not(:disabled){background:#faf5ef;border-color:#a1732c;color:#a1732c}
 .btn.primary{background:#020202;border-color:#020202;color:#fff}
 .btn.primary:hover:not(:disabled){background:#a1732c;border-color:#a1732c;color:#fff}
-.btn.green{background:#a1732c;border-color:#a1732c;color:#fff}
-.btn.green:hover:not(:disabled){background:#80571e;border-color:#80571e;color:#fff}
+.btn.orange{background:#a1732c;border-color:#a1732c;color:#fff}
+.btn.orange:hover:not(:disabled){background:#80571e;border-color:#80571e;color:#fff}
 .btn.danger{color:#a86d1f}.btn.icon{border-color:transparent}.btn.icon:hover{border-color:#e6ded5}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #a1732c;outline-offset:3px}
 .brand{font-family:"report","europa",sans-serif;font-weight:400;font-size:23px;letter-spacing:.055em;gap:12px}

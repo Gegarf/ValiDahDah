@@ -476,15 +476,13 @@ function renderComments() {
   const oldScroll = oldList?.scrollTop || 0;
   const atBottom =
     !oldList || oldList.scrollHeight - oldList.clientHeight - oldScroll < 40;
-  const general = d.comments.find((c) => c.role === "client" && c.page === 0);
   const comments = d.comments.filter(
     (c) =>
-      c === general ||
       state.filter === "all" ||
       (state.filter === "page" && c.page === state.page),
   );
   const entries = comments.map((c) => ({
-    date: c === general ? c.edited_at || c.created_at : c.created_at,
+    date: c.created_at,
     html:
       '<div class="comment-card ' +
       (state.selected === c.id ? "active" : "") +
@@ -572,15 +570,15 @@ function renderComments() {
         icon("message") +
         "<strong>Aucun échange dans cette discussion</strong><span>" +
         (canWrite()
-          ? general && !isAdmin()
-            ? "Cliquez sur le PDF pour ajouter un repère ou modifiez votre commentaire général."
-            : "Écrivez un commentaire ou cliquez sur un point du PDF pour ajouter un repère."
+          ? isAdmin()
+            ? "Écrivez un commentaire ou cliquez sur un point du PDF pour ajouter un repère."
+            : "Cliquez sur le PDF pour ajouter une remarque."
           : d.locked
             ? "La relecture est verrouillée."
             : "Votre retour a été envoyé à " + es(studioName) + ".") +
         "</span></div>") +
     "</div>" +
-    (canWrite() && (isAdmin() || !general || state.draft)
+    (canWrite() && (isAdmin() || state.draft)
       ? '<div class="compose"><div class="spread"><strong>' +
         (state.draft?.editId
           ? "Modifier la remarque"
@@ -603,9 +601,7 @@ function renderComments() {
         "<small>" +
         (state.draft?.page
           ? "Repère sur le PDF"
-          : isAdmin()
-            ? "Discussion avec le client"
-            : "Discussion avec " + es(studioName)) +
+          : "Discussion avec le client") +
         "</small>" +
         btn(
           "send-comment",
@@ -617,7 +613,9 @@ function renderComments() {
             : 'aria-label="Envoyer" title="Envoyer"',
         ) +
         "</div></div>"
-      : "") +
+      : canWrite() && entries.length
+        ? '<div class="compose"><small>Cliquez sur le PDF pour ajouter une remarque.</small></div>'
+        : "") +
     decisionPanel(d);
   $(".comment-list").scrollTop = atBottom
     ? $(".comment-list").scrollHeight
@@ -724,13 +722,14 @@ function decisionModal() {
             "</strong></p>" +
             textarea("note", "Réponse globale au client (facultative)") +
             '<div class="info">Le retour apparaîtra dans la discussion. Les commentaires seront verrouillés pour les deux parties.</div>'
-        : '<div class="validation-warning">Cette validation est définitive. Vos commentaires seront verrouillés.</div>',
+        : textarea("note", "Commentaire global (facultatif)") +
+            '<div class="validation-warning">Cette validation est définitive. Vos commentaires seront verrouillés.</div>',
       admin && !submitted ? "Envoyer et verrouiller" : "Valider définitivement",
     ),
     async (data) => {
       await api("/documents/" + d.id + "/decisions", "POST", {
         status: admin ? "acknowledged" : "submitted",
-        ...(admin ? { note: data.get("note") } : {}),
+        note: data.get("note"),
         version: d.version,
       });
       dialog.close();

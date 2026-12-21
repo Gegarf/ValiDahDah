@@ -213,7 +213,7 @@ function initials(s: string) {
 
 function pill(status: string) {
   let labels: Record<string, string> = {
-    review: isAdmin() ? "À réviser" : "À valider",
+    review: "À valider",
     submitted: isAdmin() ? "Retour client" : "Validé",
     acknowledged: "Retour de " + studioName,
     locked: "Verrouillé",

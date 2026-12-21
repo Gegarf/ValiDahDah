@@ -279,8 +279,8 @@ func addComment(q Store, s Session, key string, d int64, access, b Row) int64 {
 	var owner any
 	if s.Role == "client" {
 		owner = key
-		if page == 0 && first(q, "SELECT 1 FROM comments WHERE document_id=? AND role='client' AND page=0", d) != nil {
-			fail(409, "Un commentaire général existe déjà pour ce document. Modifiez-le.")
+		if page == 0 {
+			bad("Cliquez sur le PDF pour ajouter une remarque.")
 		}
 	}
 	c := insert(q, "INSERT INTO comments(document_id,page,x,y,body,author,role,owner_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", d, page, x, y, clean(b["body"], 6000), s.Name, s.Role, owner, now())
@@ -338,7 +338,7 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) any {
 		}
 		checkVersion(q, d, b)
 		note := optionalText(b["note"], 4000)
-		if status == "submitted" {
+		if status == "submitted" && note == "" {
 			note = "Document et commentaires validés"
 		}
 		if status == "acknowledged" && note == "" {

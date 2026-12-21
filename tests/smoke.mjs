@@ -389,14 +389,21 @@ async function run() {
   await impostor.call(commentPath, "PATCH", { body: "Interdit" }, 403);
   await impostor.call(commentPath, "DELETE", undefined, 403);
   await other.call(commentPath, "DELETE", undefined, 404);
-  const general = await guest.call("/documents/" + d.id + "/comments", "POST", {
-    body: "Remarque générale",
-  });
   await guest.call(
     "/documents/" + d.id + "/comments",
     "POST",
-    { body: "Deuxième commentaire général" },
-    409,
+    { body: "Remarque sans repère" },
+    400,
+  );
+  const secondComment = await guest.call(
+    "/documents/" + d.id + "/comments",
+    "POST",
+    {
+      page: 1,
+      x: 0.3,
+      y: 0.2,
+      body: "Remarque sur la première page",
+    },
   );
   await guest.call(commentPath, "PATCH", { body: "Cloison corrigée" });
   assert.deepEqual(
@@ -409,6 +416,7 @@ async function run() {
   await guest.call(submit, "POST", {
     status: "submitted",
     version: edited.version,
+    note: "Avis global du client",
   });
   const afterApproval = await guest.call("/documents/" + d.id);
   for (const kind of ["document", "reminder"])
@@ -442,7 +450,7 @@ async function run() {
     404,
   );
   await guest.call(commentPath, "PATCH", { body: "Bloqué" }, 409);
-  await guest.call("/comments/" + general.id, "DELETE", undefined, 409);
+  await guest.call("/comments/" + secondComment.id, "DELETE", undefined, 409);
   await guest.call(
     "/documents/" + d.id + "/comments",
     "POST",
@@ -463,8 +471,8 @@ async function run() {
   assert.equal(updated.comments[0].body, "Cloison corrigée");
   assert.equal(updated.comments[0].page, 2);
   assert.equal(updated.comments[0].x, 0.4);
-  assert.equal(updated.comments[1].page, 0);
-  assert.equal(updated.comments[1].x, undefined);
+  assert.equal(updated.comments[1].page, 1);
+  assert.equal(updated.comments[1].x, 0.3);
   assert.equal(updated.comments[1].mine, 1);
   assert.equal((await impostor.call("/documents/" + d.id)).comments[1].mine, 0);
   assert.notEqual(updated.version, afterApproval.version);
@@ -501,7 +509,7 @@ async function run() {
   );
   assert.equal(locked.locked, 1);
   assert.equal(locked.decisions[0].status, "acknowledged");
-  assert.equal(locked.decisions[1].note, "Document et commentaires validés");
+  assert.equal(locked.decisions[1].note, "Avis global du client");
   await admin.call(
     submit,
     "POST",
@@ -531,7 +539,7 @@ async function run() {
     409,
   );
   await guest.call(commentPath, "PATCH", { body: "Bloqué" }, 409);
-  await guest.call("/comments/" + general.id, "DELETE", undefined, 409);
+  await guest.call("/comments/" + secondComment.id, "DELETE", undefined, 409);
   await guest.call(submit, "POST", { status: "submitted" }, 409);
   await guest.call(
     submit,

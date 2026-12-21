@@ -413,13 +413,15 @@ function phaseHTML(f: Phase) {
                     "notify-client",
                     "E-mail",
                     "mail",
-                    "small",
+                    d.email_sent ? "small orange" : "small",
                     'data-id="' +
                       d.id +
                       '"' +
                       (d.locked
                         ? ' disabled title="La relecture est terminée"'
-                        : ""),
+                        : d.email_sent
+                          ? ' title="Un e-mail a déjà été envoyé"'
+                          : ""),
                   )
                 : "") +
               (isAdmin()
@@ -712,7 +714,7 @@ function notificationHTML(notifications: Notification[]) {
               "</strong>" +
               pill(x.status) +
               "</div><p>" +
-              (x.kind === "reminder" ? "Relance" : "Nouveau PDF") +
+              (x.kind === "reminder" ? "Relance" : "Nouveau document") +
               " · " +
               es(x.email) +
               "</p><small>" +

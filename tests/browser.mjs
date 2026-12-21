@@ -227,6 +227,18 @@ try {
   await a.locator(".proj").filter({ hasText: "Projet navigateur" }).click();
   await a.locator(".doc-row").filter({ hasText: "Plan UI" }).click();
   await a.locator("#commentBody").waitFor({ state: "hidden" });
+  await a.goto(BASE);
+  await a.locator('.proj[data-id="' + p.id + '"]').click();
+  const sentButton = a.locator(
+    '.doc-row[data-id="' +
+      d.id +
+      '"] button[data-action="notify-client"].orange',
+  );
+  await sentButton.waitFor();
+  await a
+    .locator('.doc-row[data-id="' + d.id + '"]')
+    .getByText("À valider", { exact: true })
+    .waitFor();
   console.log("Dépôt individuel, aperçu et aperçu d’e-mail : OK");
   const ctx = await browser.newContext({
     viewport: { width: 1440, height: 950 },
@@ -270,9 +282,10 @@ try {
   )
     throw Error("Le téléchargement de l’original est encore visible");
   await c
-    .locator(".compose")
-    .getByText("Commentaire général", { exact: true })
+    .getByText("Cliquez sur le PDF pour ajouter une remarque.", { exact: true })
     .waitFor();
+  if (await c.locator("#commentBody").count())
+    throw Error("Commentaire client possible sans repère");
   const divider = c.getByRole("separator", {
     name: "Redimensionner la colonne de discussion",
   });
@@ -375,31 +388,21 @@ try {
     throw Error("La colonne doit occuper la largeur disponible sur mobile");
 
   await c.setViewportSize({ width: 1440, height: 950 });
+  await c.locator("canvas").click({ position: { x: 150, y: 120 } });
   await c.locator("#commentBody").fill("Avis sur le dossier");
   await c.getByRole("button", { name: "Envoyer", exact: true }).click();
   await c.getByText("Avis sur le dossier", { exact: true }).waitFor();
   const timeline = c.locator(".comment-list .comment-card p");
   if ((await timeline.last().innerText()) !== "Avis sur le dossier")
-    throw Error("Commentaire général hors de la chronologie");
-  await c.locator("canvas").click({ position: { x: 150, y: 120 } });
-  await c
-    .locator("#commentBody")
-    .fill("Une remarque postérieure à l’avis général.");
-  await c.getByRole("button", { name: "Envoyer", exact: true }).click();
-  await c
-    .getByText("Une remarque postérieure à l’avis général.", { exact: true })
-    .waitFor();
-  if (
-    (await timeline.last().innerText()) !==
-    "Une remarque postérieure à l’avis général."
-  )
-    throw Error("Ordre de la discussion incorrect");
+    throw Error("Remarque hors de la chronologie");
+  await c.locator("#commentBody").waitFor({ state: "hidden" });
   await c.screenshot({
     path: (process.env.TEST_ARTIFACTS || "/tmp") + "/validah-viewer.png",
   });
   await c
     .getByRole("button", { name: "Valider la relecture", exact: true })
     .click();
+  await c.locator("dialog textarea[name=note]").fill("Brouillon de validation");
   await c.getByRole("button", { name: "Annuler", exact: true }).click();
   await c.getByRole("button", { name: "Zoom avant", exact: true }).click();
   await c.waitForFunction(
@@ -432,19 +435,21 @@ try {
       .evaluate((el) => getComputedStyle(el).fontSize)) !== "14px"
   )
     throw Error("Taille de commentaire incorrecte au rechargement");
-  const general = c
+  const remark = c
     .locator(".comment-card")
     .filter({ hasText: "Avis sur le dossier" });
-  await general.getByRole("button", { name: "Modifier" }).click();
+  await remark.getByRole("button", { name: "Modifier" }).click();
   await c.locator("#commentBody").fill("Avis corrigé");
   await c.getByRole("button", { name: "Enregistrer" }).click();
   await c.getByText("Avis corrigé", { exact: true }).waitFor();
-  if ((await timeline.last().innerText()) !== "Avis corrigé")
-    throw Error("Le commentaire général modifié ne suit pas la chronologie");
   await c.getByRole("button", { name: "Valider la relecture" }).click();
+  const clientNote = c.locator("dialog textarea[name=note]");
+  if ((await clientNote.inputValue()) !== "")
+    throw Error("La validation annulée a conservé le brouillon");
+  await clientNote.fill("Avis global lors de la validation.");
   await c.getByRole("button", { name: "Valider définitivement" }).click();
   await c
-    .getByText("Document et commentaires validés", { exact: true })
+    .getByText("Avis global lors de la validation.", { exact: true })
     .waitFor();
   await a
     .getByRole("button", { name: "1 retour client", exact: true })
@@ -452,6 +457,9 @@ try {
   await a.getByRole("button", { name: "1 retour client", exact: true }).click();
   await a.getByRole("button", { name: "Ouvrir la relecture" }).click();
   await a.getByText("Avis corrigé", { exact: true }).waitFor();
+  await a
+    .getByText("Avis global lors de la validation.", { exact: true })
+    .waitFor();
   const download = c.waitForEvent("download");
   await c.getByRole("link", { name: "PDF annoté", exact: true }).click();
   const annotated = await download;
@@ -495,7 +503,7 @@ try {
     .waitFor();
   await a
     .locator("dialog")
-    .getByText("Nouveau PDF ·", { exact: false })
+    .getByText("Nouveau document ·", { exact: false })
     .waitFor();
   await a
     .locator("dialog")

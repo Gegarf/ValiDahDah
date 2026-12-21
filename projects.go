@@ -15,6 +15,7 @@ const projectSummarySQL = `SELECT p.id,p.name,p.email,p.created_at,p.access_enab
 FROM projects p ORDER BY p.created_at DESC`
 const docSummarySQL = `SELECT d.id,d.phase_id,d.name,d.pages,d.size,d.created_at,` + reviewLockedSQL + ` AS locked,
 (SELECT COUNT(*) FROM comments m WHERE m.document_id=d.id) AS comments,
+EXISTS(SELECT 1 FROM notifications n WHERE n.document_id=d.id AND n.status='sent') AS email_sent,
 ` + reviewStatusSQL + ` AS status FROM documents d`
 
 func (a *App) registerProjects(m *http.ServeMux) {
@@ -96,6 +97,9 @@ func (a *App) getProject(w http.ResponseWriter, r *http.Request) any {
 	for _, doc := range documents {
 		phaseID := num(doc["phase_id"])
 		delete(doc, "phase_id")
+		if s.Role != "admin" {
+			delete(doc, "email_sent")
+		}
 		byPhase[phaseID] = append(byPhase[phaseID], doc)
 	}
 	visible := make([]Row, 0, len(phases))
