@@ -1,61 +1,65 @@
 <div align="center">
 
-<img src="public/assets/dahdahstudio_logo.png" alt="DahDah Studio" width="180">
-
 # ValiDahDah
 
-**Le portail privé de relecture et de validation PDF pour les studios.**
+**Portail privé de relecture et de validation PDF**
 
-[![Version](https://img.shields.io/badge/version-0.8.6-a1732c)](https://github.com/Gegarf/ValiDahDah/releases/latest)
-![Plateforme](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-020202)
-![Architecture](https://img.shields.io/badge/Go%20%2B%20SQLite-autonome-a1732c)
+[![Version](https://img.shields.io/badge/version-0.8.6-a1732c?style=flat-square)](https://github.com/Gegarf/ValiDahDah/releases/latest)
+![Plateforme](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-020202?style=flat-square)
+![Architecture](https://img.shields.io/badge/Go%20%2B%20SQLite-autonome-020202?style=flat-square)
 
-[Installation](#installation) · [Maintenance](#maintenance) · [Notes de version](CHANGELOG.md)
+[Installation](#installation) · [Maintenance](#maintenance) · [Dernière version stable](https://github.com/Gegarf/ValiDahDah/releases/latest) · [Changelog](CHANGELOG.md)
 
 </div>
 
 ---
 
-## Une relecture en quatre étapes
+## Fonctionnement
 
-| Étape | Fonctionnement |
+ValiDahDah centralise les échanges entre un studio et ses clients, du partage des documents à la validation définitive.
+
+| Studio | Client |
 | --- | --- |
-| **1. Partager** | Le studio organise ses PDF par phase et transmet un lien privé révocable. |
-| **2. Relire** | Le client place ses remarques directement sur les PDF et valide avec un avis global facultatif. |
-| **3. Valider** | Le studio répond et verrouille définitivement les échanges. |
-| **4. Exporter** | Le studio récupère les PDF annotés et le dossier ZIP avant de supprimer les données du portail. |
+| Organise les PDF par projet et par phase. | Accède aux documents par un lien privé réutilisable. |
+| Envoie les e-mails et les relances. | Ajoute des remarques directement sur les pages du PDF. |
+| Répond après le retour client et verrouille la relecture. | Valide définitivement le document avec un avis global facultatif. |
+| Exporte les PDF annotés et le projet au format ZIP. | Consulte et télécharge les PDF après validation. |
 
-- **Documents** — PDF jusqu’à 50 Mo, repères natifs dans les exports, mémorisation de la page et du zoom.
-- **Identité** — nom du portail, organisation et logo personnalisables.
-- **E-mails** — modèles personnalisables, envois et relances à la demande via SMTP avec TLS, suivi des envois par document.
-- **Accès** — espace administrateur privé et lien de consultation client réutilisable jusqu’à révocation.
+**Documents** — PDF jusqu’à 50 Mo, annotations natives dans les exports, reprise de la page et du zoom.
+
+**Personnalisation** — nom du portail, organisation, logo et modèles d’e-mails.
+
+**Accès et notifications** — liens clients révocables, envoi à la demande via SMTP avec TLS et suivi des e-mails par document.
 
 ## Installation
 
-**Prérequis** — Linux x86-64 ou ARM64, systemd et un proxy inverse HTTPS. Le binaire autonome embarque l’interface et SQLite.
+Linux x86-64 ou ARM64 avec systemd et un proxy inverse HTTPS. Le binaire autonome embarque l’interface et SQLite.
 
-Installez la dernière version stable depuis GitHub.
+### Installer la dernière version stable
 
 ```bash
 curl -fsSL https://github.com/Gegarf/ValiDahDah/releases/latest/download/validahdah-install.sh | bash
 ```
 
-1. Renseignez le port local (8088 par défaut), l’URL publique HTTPS et la durée de conservation des copies techniques (14 jours par défaut).
-2. Configurez le proxy inverse vers `http://127.0.0.1:8088` ou le port choisi.
+### Configurer le portail
+
+| Paramètre | Valeur par défaut |
+| --- | --- |
+| Port local | `8088` |
+| Adresse du service | `http://127.0.0.1:8088` |
+| Conservation des copies techniques | 14 jours |
+
+1. Renseignez les paramètres de l’installation et l’URL publique HTTPS.
+2. Configurez le proxy inverse vers l’adresse locale du service.
 3. Ouvrez immédiatement le portail pour initialiser le mot de passe administrateur.
-4. Personnalisez l’identité du portail et configurez le SMTP dans **Paramètres**.
+4. Configurez l’identité et le SMTP dans **Paramètres**.
 
 > [!IMPORTANT]
 > Le proxy doit autoriser les téléversements d’au moins 51 Mio et masquer les chemins privés `/r/` dans ses journaux.
 
-## Maintenance
+Pour une première installation, utilisez un dossier de données neuf. La version 0.8.6 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
 
-| Emplacement | Contenu |
-| --- | --- |
-| `/etc/validahdah-go/app.env` | Configuration serveur (privée) |
-| `/var/lib/validahdah-go` | SQLite, PDF, SMTP et clé privée de partage |
-| `/opt/validahdah-go/current` | Binaire actif |
-| `/var/backups/validahdah-go` | Copies techniques |
+## Maintenance
 
 ### Mises à jour
 
@@ -65,7 +69,7 @@ Relancez l’installateur pour modifier le port, l’URL ou la rétention. Les p
 
 ### Copies techniques et restauration
 
-Créées avant les mises à jour, les copies techniques contiennent SQLite et les PDF référencés. La configuration et les secrets sont conservés séparément. Les copies antérieures suivent leur propre durée de conservation.
+Les copies techniques sont créées avant les mises à jour et contiennent SQLite et les PDF référencés. La configuration et les secrets sont conservés séparément. Le studio conserve ses exports avant de supprimer définitivement les documents ou projets du portail. Les copies techniques antérieures suivent leur durée de conservation.
 
 Pour restaurer une copie vérifiée sur le serveur, utilisez la commande suivante.
 
@@ -73,9 +77,20 @@ Pour restaurer une copie vérifiée sur le serveur, utilisez la commande suivant
 sudo /usr/local/lib/validahdah-go/restore.sh
 ```
 
-**État du service** — `sudo systemctl status validahdah-go`
+### Emplacements et service
 
-Pour une première installation, utilisez un dossier de données neuf. La version 0.8.6 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
+| Emplacement | Contenu |
+| --- | --- |
+| `/etc/validahdah-go/app.env` | Configuration serveur privée |
+| `/var/lib/validahdah-go` | SQLite, PDF, SMTP et clé privée de partage |
+| `/opt/validahdah-go/current` | Binaire actif |
+| `/var/backups/validahdah-go` | Copies techniques |
+
+Consultez l’état du service à l’aide de la commande suivante.
+
+```bash
+sudo systemctl status validahdah-go
+```
 
 ---
 
