@@ -1,5 +1,13 @@
 # Historique
 
+## 0.6.0 — Installation et relecture simplifiées
+- Schéma initial allégé et suppression des chemins de compatibilité des prototypes : liens sans expiration, notifications manuelles et confirmation unique. SMTP configuré uniquement dans le portail.
+- Mot de passe initial à remplacer obligatoirement lors de la première connexion.
+- Modèles d’e-mails Nouveau document et Relance, envoyés uniquement sur demande.
+- Commentaire général client unique par révision, épinglé en haut de la discussion.
+- Liens clients sans expiration, révocation manuelle et confirmation avant régénération.
+- Recherche et installation des mises à jour sur demande, installation serveur simplifiée.
+
 ## 0.5.0 — Révisions, validation et confort de lecture
 - Choix des phases standard à la création du projet, ajout par sélection de leur nom et suppression définitive des phases.
 - Accès client par lien privé réutilisable pendant 30 jours, avec révocation ou régénération depuis le projet.

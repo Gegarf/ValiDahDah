@@ -24,7 +24,7 @@ installed=$(current_tag)
 remote=""; notes=""; checked_at=$(date -u +%FT%TZ)
 status(){
  jq -n --arg status "$1" --arg message "$2" --arg current "$installed" --arg remote "$remote" --arg repo "$repo" --arg checked "$checked_at" --arg notes "$notes" \
-   '{status:$status,message:$message,current_version:$current,remote_version:$remote,repo:$repo,branch:"Versions stables",checked_at:$checked,release_notes:$notes}' > "$CONTROL/status.tmp"
+   '{status:$status,message:$message,current_version:$current,remote_version:$remote,repo:$repo,checked_at:$checked,release_notes:$notes}' > "$CONTROL/status.tmp"
  chmod 644 "$CONTROL/status.tmp"; mv -f "$CONTROL/status.tmp" "$CONTROL/status.json"
 }
 backup(){
@@ -86,15 +86,14 @@ if [[ -f "$CONTROL/installing" ]]; then
 fi
 # Signals are empty files in the application-owned data directory.
 install_requested=0; check_requested=0
-[[ -f "$DATA/update-request" ]] && install_requested=1
-[[ -f "$DATA/update-check-request" ]] && check_requested=1
-rm -f -- "$DATA/update-request" "$DATA/update-check-request"
-now=$(date +%s)
-last_check=$(cat "$CONTROL/last-check" 2>/dev/null || echo 0)
-[[ "$last_check" =~ ^[0-9]+$ ]] || last_check=0
-if (( ! install_requested && ! check_requested && now-last_check < 600 )); then exit 0; fi
+if [[ -f "$DATA/update-request" ]]; then
+ install_requested=1; rm -f -- "$DATA/update-request"
+fi
+if [[ -f "$DATA/update-check-request" ]]; then
+ check_requested=1; rm -f -- "$DATA/update-check-request"
+fi
+if (( ! install_requested && ! check_requested )); then exit 0; fi
 trap 'status failed "Échec de la vérification ou de l’installation. Consultez journalctl."' ERR
-printf '%s\n' "$now" > "$CONTROL/last-check"
 status checking "Recherche de la dernière GitHub Release stable."
 payload=$(mktemp "$CONTROL/release.XXXXXX")
 stage=""

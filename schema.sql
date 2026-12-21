@@ -6,7 +6,7 @@ CREATE TABLE projects(
  access_enabled INTEGER NOT NULL DEFAULT 1 CHECK(access_enabled IN (0,1)));
 CREATE TABLE client_links(
  token_hash TEXT PRIMARY KEY CHECK(length(token_hash)=64), project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
- expires_at INTEGER NOT NULL, revoked_at INTEGER);
+ revoked_at INTEGER);
 CREATE INDEX idx_client_links_project ON client_links(project_id);
 CREATE TABLE phases(
  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
@@ -31,7 +31,7 @@ CREATE TABLE comments(
  CHECK((role='client' AND owner_hash IS NOT NULL) OR (role='admin' AND owner_hash IS NULL)));
 CREATE TABLE decisions(
  id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES documents(id),
- status TEXT NOT NULL CHECK(status IN ('submitted','cancelled','acknowledged')), author TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('submitted','acknowledged')), author TEXT NOT NULL,
  role TEXT NOT NULL, created_at TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
 CREATE TABLE audit(
  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER REFERENCES projects(id), author TEXT NOT NULL,
@@ -42,7 +42,7 @@ CREATE TABLE sessions(
 CREATE TABLE notifications(
  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
  document_id INTEGER NOT NULL REFERENCES documents(id), email TEXT NOT NULL,
- kind TEXT NOT NULL DEFAULT 'document' CHECK(kind IN ('document','studio_response')), message TEXT NOT NULL DEFAULT '',
+ kind TEXT NOT NULL CHECK(kind IN ('document','reminder')),
  status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
  last_error TEXT NOT NULL DEFAULT '', next_attempt INTEGER NOT NULL DEFAULT 0,
  created_at TEXT NOT NULL, sent_at TEXT);
@@ -61,6 +61,7 @@ CREATE TRIGGER documents_no_delete BEFORE DELETE ON documents WHEN NOT EXISTS(SE
 CREATE INDEX idx_phases_project ON phases(project_id,position);
 CREATE INDEX idx_documents_phase ON documents(phase_id);
 CREATE INDEX idx_comments_document ON comments(document_id,id);
+CREATE UNIQUE INDEX idx_client_submission ON decisions(document_id) WHERE status='submitted';
 CREATE INDEX idx_decisions_document ON decisions(document_id,id);
 CREATE INDEX idx_sessions_project ON sessions(project_id);
 CREATE INDEX idx_notifications_pending ON notifications(status,next_attempt);

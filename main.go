@@ -22,8 +22,8 @@ import (
 	"time"
 )
 
-// Version is set by the release build (go build -ldflags '-X main.version=0.5.0').
-var version = "0.5.0"
+// Version is set by the release build (go build -ldflags '-X main.version=0.6.0').
+var version = "0.6.0"
 
 //go:embed all:dist/web
 var webFiles embed.FS
@@ -174,8 +174,8 @@ func main() {
 		return
 	}
 	if len(os.Args) == 3 && os.Args[1] == "test-smtp" {
-		c = c.withSMTP()
-		if c.SMTPHost == "" {
+		smtp := c.smtpSettings()
+		if smtp.Host == "" {
 			panic("SMTP non configuré")
 		}
 		name := defaultPortalName
@@ -184,21 +184,10 @@ func main() {
 			name = portalName(db)
 			db.Close()
 		}
-		if err := sendSMTP(c, os.Args[2], name+" — Test SMTP", "Message de test du portail DahDah Studio.\r\n"); err != nil {
+		if err := sendSMTP(smtp, os.Args[2], name+" — Test SMTP", "Message de test du portail DahDah Studio.\r\n"); err != nil {
 			panic("Échec SMTP : vérifiez les paramètres du serveur et les certificats.")
 		}
 		fmt.Println("Message de test accepté par le serveur SMTP.")
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "invalidate-sessions" {
-		db := openExistingDB(c.DataDir)
-		defer db.Close()
-		transact(db, func(q Store) any {
-			run(q, "DELETE FROM sessions")
-			audit(q, nil, "Administration serveur", "Sessions invalidées", "Opération hors ligne")
-			return nil
-		})
-		fmt.Println("Sessions invalidées.")
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "reset-admin" {

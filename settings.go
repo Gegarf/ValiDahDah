@@ -55,9 +55,50 @@ func (a *App) registerSettings(m *http.ServeMux) {
 			return Row{"name": name}
 		})
 	})
-	a.route(m, "GET /api/notifications", func(w http.ResponseWriter, r *http.Request) any {
+	a.route(m, "GET /api/settings/email-templates", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, false)
-		return list(a.db, "SELECT n.*,p.name AS project_name,d.name AS document_name FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id ORDER BY n.id DESC LIMIT 100")
+		return emailTemplates(a.db)
+	})
+	a.route(m, "PATCH /api/settings/email-templates", func(w http.ResponseWriter, r *http.Request) any {
+		a.admin(r, true)
+		b := body(w, r)
+		t := EmailTemplates{
+			DocumentSubject: clean(b["document_subject"], 300),
+			DocumentBody:    clean(b["document_body"], 6000),
+			ReminderSubject: clean(b["reminder_subject"], 300),
+			ReminderBody:    clean(b["reminder_body"], 6000),
+		}
+		if !strings.Contains(t.DocumentBody, "{lien}") || !strings.Contains(t.ReminderBody, "{lien}") {
+			bad("Chaque modèle doit contenir {lien}.")
+		}
+		data, err := json.Marshal(t)
+		must(err)
+		run(a.db, "INSERT INTO settings VALUES('email_templates',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(data))
+		return t
+	})
+	a.route(m, "POST /api/documents/{id}/notify", func(w http.ResponseWriter, r *http.Request) any {
+		s, id := a.admin(r, true), pathID(r)
+		kind := str(body(w, r)["kind"])
+		if kind != "document" && kind != "reminder" {
+			bad("Modèle invalide.")
+		}
+		return transact(a.db, func(q Store) any {
+			d := docAccess(q, s, id)
+			if num(d["superseded"]) != 0 || num(d["archived"]) != 0 {
+				fail(409, "Document indisponible.")
+			}
+			p := activePhase(q, num(d["phase_id"]))
+			if first(q, "SELECT 1 FROM projects WHERE id=? AND access_enabled=1 AND archived=0", d["project_id"]) == nil {
+				fail(409, "L’accès client est coupé.")
+			}
+			run(q, "INSERT INTO notifications(project_id,document_id,email,kind,created_at) VALUES(?,?,?,?,?)", d["project_id"], id, p["email"], kind, now())
+			return ok()
+		})
+	})
+	a.route(m, "GET /api/projects/{id}/notifications", func(w http.ResponseWriter, r *http.Request) any {
+		s, id := a.admin(r, false), pathID(r)
+		projectAccess(a.db, s, id)
+		return list(a.db, "SELECT n.*,p.name AS project_name,d.name AS document_name FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id WHERE n.project_id=? ORDER BY n.id DESC LIMIT 100", id)
 	})
 	a.route(m, "POST /api/notifications/{id}/retry", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, true)

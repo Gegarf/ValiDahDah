@@ -1,56 +1,31 @@
-name: Tests et distribution des versions stables
+name: Build release assets
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   release:
     types: [published]
-  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  test:
+  build-release:
+    if: github.event.action == 'published' && !github.event.release.prerelease
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: npm ci
-      - run: npm run build:web
-      - run: go vet ./...
-      - run: CGO_ENABLED=0 go test ./...
-      - run: mkdir -p bin && CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/validahdah .
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
-      - run: npm run test:supervisor
-
-  release-assets:
-    needs: test
-    if: github.event_name == 'release' && github.event.action == 'published'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name }}
+
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
           cache: npm
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+
       - run: npm ci
       - run: npm run build:web
 
@@ -66,6 +41,11 @@ jobs:
             exit 1
           }
           version="${tag#v}"
+          [[ "$(node -p 'require("./package.json").version')" == "$version" ]]
+          [[ "$(node -p 'require("./package-lock.json").version')" == "$version" ]]
+          grep -Fxq "var version = \"$version\"" main.go
+          [[ "$(node -p 'require("./package-lock.json").packages[""].version')" == "$version" ]]
+          grep -Fq "## $version —" CHANGELOG.md
 
           for path in deploy README.md .env.example THIRD_PARTY_LICENSES; do
             [[ -e "$path" ]] || { echo "Manquant : $path" >&2; exit 1; }

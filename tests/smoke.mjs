@@ -123,7 +123,6 @@ async function run() {
       phases: templates,
     });
   assert.match(p.link, /\/r\/[A-Za-z0-9_-]{43}$/);
-  assert.ok(p.expires_at > Date.now() / 1000 + 29 * 86400);
   const project = await admin.call("/projects/" + p.id);
   assert.equal(project.link, undefined);
   assert.equal(project.token_hash, undefined);
@@ -132,12 +131,16 @@ async function run() {
     project.phases.map((f) => f.name),
     templates,
   );
-  await admin.call(
-    "/phases/" + project.phases[0].id,
-    "PATCH",
-    { name: "Autre nom" },
-    400,
+  await admin.call("/phases/" + project.phases[0].id, "PATCH", {
+    name: "Autre nom",
+  });
+  assert.equal(
+    (await admin.call("/projects/" + p.id)).phases[0].name,
+    "Autre nom",
   );
+  await admin.call("/phases/" + project.phases[0].id, "PATCH", {
+    name: templates[0],
+  });
   await admin.call(
     "/projects/" + p.id + "/phases",
     "POST",
@@ -300,6 +303,12 @@ async function run() {
   const general = await guest.call("/documents/" + d.id + "/comments", "POST", {
     body: "Remarque générale",
   });
+  await guest.call(
+    "/documents/" + d.id + "/comments",
+    "POST",
+    { body: "Deuxième commentaire général" },
+    409,
+  );
   await guest.call(commentPath, "PATCH", { body: "Cloison à revoir" });
   let edited = await guest.call("/documents/" + d.id);
   await guest.call(submit, "POST", {
@@ -312,14 +321,6 @@ async function run() {
     (r) => r.document_id === d.id,
   );
   assert.equal(pendingReturn.client_name, "Camille Test");
-  await guest.call(commentPath, "PATCH", { body: "Bloqué" }, 409);
-  await guest.call("/comments/" + general.id, "DELETE", undefined, 409);
-  await guest.call(
-    "/documents/" + d.id + "/comments",
-    "POST",
-    { body: "Bloqué" },
-    409,
-  );
   await guest.call(
     submit,
     "POST",
@@ -329,34 +330,25 @@ async function run() {
   await other.call(
     submit,
     "POST",
-    { status: "cancelled", version: afterApproval.version },
+    { status: "submitted", version: afterApproval.version },
     404,
   );
-  await guest.call(submit, "POST", {
-    status: "cancelled",
-    version: afterApproval.version,
-  });
-  assert.ok(
-    !(await admin.call("/reviews/pending")).some((r) => r.document_id === d.id),
-  );
-  assert.equal(
-    (await guest.call("/documents/" + d.id)).decisions[0].status,
-    "cancelled",
+  await guest.call(
+    submit,
+    "POST",
+    { status: "cancelled", version: afterApproval.version },
+    400,
   );
   await guest.call(commentPath, "PATCH", { body: "Cloison corrigée" });
   const disposableComment = await guest.call(
     "/documents/" + d.id + "/comments",
     "POST",
-    { body: "À supprimer" },
+    { page: 1, x: 0.2, y: 0.2, body: "À supprimer" },
   );
   await guest.call("/comments/" + disposableComment.id, "DELETE");
   const revised = await guest.call("/documents/" + d.id);
-  await guest.call(submit, "POST", {
-    status: "submitted",
-    version: revised.version,
-  });
   const updated = await guest.call("/documents/" + d.id);
-  assert.notEqual(
+  assert.equal(
     (await admin.call("/reviews/pending")).find((r) => r.document_id === d.id)
       .decision_id,
     pendingReturn.decision_id,
@@ -433,9 +425,7 @@ async function run() {
   assert.equal(doc.comments[0].body, "Cloison corrigée");
   assert.equal(doc.decisions[0].status, "acknowledged");
   assert.equal(doc.decisions[1].status, "submitted");
-  assert.equal(doc.decisions[2].status, "cancelled");
-  assert.equal(doc.decisions[3].status, "submitted");
-  assert.equal(doc.decisions.length, 4);
+  assert.equal(doc.decisions.length, 2);
   const firstAnnotated = Buffer.from(
     await guest.call("/documents/" + d.id + "/annotated"),
   );
@@ -447,15 +437,43 @@ async function run() {
     401,
   );
   await other.call("/documents/" + d.id + "/annotated", "GET", undefined, 404);
-  let n = await admin.call("/notifications");
-  assert.ok(
-    n.some(
-      (x) =>
-        x.document_id === d.id &&
-        x.kind === "studio_response" &&
-        x.message === "Nous préparons la prochaine version." &&
-        x.status === "pending",
-    ),
+  let n = await admin.call("/projects/" + p.id + "/notifications");
+  assert.equal(n.length, 0);
+  await guest.call(
+    "/documents/" + d.id + "/notify",
+    "POST",
+    { kind: "document" },
+    403,
+  );
+  const models = await admin.call("/settings/email-templates");
+  await admin.call("/settings/email-templates", "PATCH", {
+    ...models,
+    reminder_subject: "Rappel {document}",
+  });
+  assert.equal(
+    (await admin.call("/settings/email-templates")).reminder_subject,
+    "Rappel {document}",
+  );
+  await admin.call("/documents/" + revised.id + "/notify", "POST", {
+    kind: "document",
+  });
+  await admin.call("/documents/" + revised.id + "/notify", "POST", {
+    kind: "reminder",
+  });
+  n = await admin.call("/projects/" + p.id + "/notifications");
+  assert.deepEqual(
+    n.map((x) => x.kind),
+    ["reminder", "document"],
+  );
+  assert.deepEqual(
+    await admin.call("/projects/" + otherP.id + "/notifications"),
+    [],
+  );
+  await guest.call(
+    "/projects/" + p.id + "/notifications",
+    "GET",
+    undefined,
+    403,
   );
   await admin.call("/documents/" + d.id, "PATCH", { locked: false });
   await admin.call("/documents/" + d.id, "PATCH", { archived: true });
@@ -698,7 +716,7 @@ async function run() {
     }),
   );
   console.log(
-    "Tests API : OK (authentification, isolation, phases, PDF 2 pages, verrouillage, commentaires, décisions et réouverture, notes, masquage client, révocation et régénération des liens, notifications, archive, mise à jour)",
+    "Tests API : OK (authentification, isolation, phases, PDF 2 pages, verrouillage, commentaires, confirmation unique et verrouillage, notes, masquage client, révocation et régénération des liens, notifications, archive, mise à jour)",
   );
 }
 if (process.argv[1]?.endsWith("smoke.mjs")) await run();

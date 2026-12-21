@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"log"
 	"mime"
@@ -32,8 +33,8 @@ func (a *App) mailTick() {
 			log.Printf("Erreur file SMTP: %v", e)
 		}
 	}()
-	cfg := a.cfg.withSMTP()
-	if cfg.SMTPHost == "" {
+	cfg := a.cfg.smtpSettings()
+	if cfg.Host == "" {
 		return
 	}
 	var name string
@@ -66,30 +67,52 @@ func (a *App) mailTick() {
 // create access for a project whose access has been cut.
 func (a *App) nextNotification() Row {
 	return transact(a.db, func(q Store) any {
-		n := first(q, `SELECT n.id,n.project_id,n.email,n.attempts,n.document_id,n.kind,n.message,p.name AS project,d.name AS doc
-		 FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id
-		 WHERE n.status='pending' AND n.next_attempt<=? AND p.archived=0 AND p.access_enabled=1 AND n.email=p.email ORDER BY n.id LIMIT 1`, unix())
+		n := first(q, `SELECT n.id,n.project_id,n.email,n.attempts,n.document_id,n.kind,p.name AS project,d.name AS doc
+		 FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id JOIN phases f ON f.id=d.phase_id
+		 WHERE n.status='pending' AND n.next_attempt<=? AND p.archived=0 AND p.access_enabled=1 AND n.email=p.email AND f.archived=0 AND d.archived=0 AND NOT `+supersededSQL+` ORDER BY n.id LIMIT 1`, unix())
 		if n == nil {
 			return Row(nil)
 		}
 		link := a.createClientLink(q, num(n["project_id"]))
+		t := emailTemplates(q)
+		n["subject"], n["body"] = t.DocumentSubject, t.DocumentBody
+		if n["kind"] == "reminder" {
+			n["subject"], n["body"] = t.ReminderSubject, t.ReminderBody
+		}
 		n["link"] = fmt.Sprintf("%s?document=%d", str(link["link"]), num(n["document_id"]))
 		return n
 	}).(Row)
 }
-func sendMail(c Config, n Row, name string) error {
-	if n["kind"] == "studio_response" {
-		subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(name + " — Retour du studio : " + str(n["doc"]))
-		message := fmt.Sprintf("Bonjour,\r\n\r\nLe studio a pris en compte votre relecture de « %s » pour le projet « %s ».\r\n\r\n%s\r\n\r\nLa relecture est verrouillée. Vous pouvez consulter les échanges via ce lien privé valable 30 jours :\r\n%s\r\n\r\nVous recevrez une notification lorsque la prochaine révision sera disponible.\r\n\r\nDahDah Studio\r\n", str(n["doc"]), str(n["project"]), str(n["message"]), str(n["link"]))
-		return sendSMTP(c, str(n["email"]), subject, message)
+
+type EmailTemplates struct {
+	DocumentSubject string `json:"document_subject"`
+	DocumentBody    string `json:"document_body"`
+	ReminderSubject string `json:"reminder_subject"`
+	ReminderBody    string `json:"reminder_body"`
+}
+
+func emailTemplates(q Store) EmailTemplates {
+	t := EmailTemplates{
+		DocumentSubject: "{portail} — Nouveau document : {document}",
+		DocumentBody:    "Bonjour,\n\nUn nouveau document est disponible pour votre projet « {projet} » : {document}.\n\nVous pouvez le relire ici :\n{lien}\n\nDahDah Studio",
+		ReminderSubject: "{portail} — Rappel de relecture : {document}",
+		ReminderBody:    "Bonjour,\n\nNous vous invitons à terminer la relecture du document « {document} » pour le projet « {projet} ».\n\nVotre lien privé :\n{lien}\n\nDahDah Studio",
 	}
-	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(name + " — Nouveau document : " + str(n["doc"]))
-	message := fmt.Sprintf("Bonjour,\r\n\r\nUn nouveau PDF est disponible pour votre projet « %s » :\r\n%s\r\n\r\nOuvrir le PDF via votre lien privé valable 30 jours :\r\n%s\r\n\r\nAnnotez le PDF en cliquant à l’endroit de votre choix, ajoutez des remarques générales puis cliquez sur « Valider la relecture ». Vous pouvez annuler votre retour et reprendre vos remarques jusqu’au verrouillage du studio.\r\n\r\nDahDah Studio\r\n", str(n["project"]), str(n["doc"]), str(n["link"]))
+	if row := first(q, "SELECT value FROM settings WHERE key='email_templates'"); row != nil {
+		must(json.Unmarshal([]byte(str(row["value"])), &t))
+	}
+	return t
+}
+
+func sendMail(c smtpSettings, n Row, name string) error {
+	replace := strings.NewReplacer("{portail}", name, "{projet}", str(n["project"]), "{document}", str(n["doc"]), "{lien}", str(n["link"]))
+	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(replace.Replace(str(n["subject"])))
+	message := replace.Replace(str(n["body"]))
 	return sendSMTP(c, str(n["email"]), subject, message)
 }
 
-func sendSMTP(c Config, recipient, subject, message string) error {
-	from, err := mail.ParseAddress(c.SMTPFrom)
+func sendSMTP(c smtpSettings, recipient, subject, message string) error {
+	from, err := mail.ParseAddress(c.From)
 	if err != nil {
 		return err
 	}
@@ -97,11 +120,11 @@ func sendSMTP(c Config, recipient, subject, message string) error {
 	if err != nil {
 		return err
 	}
-	address := net.JoinHostPort(c.SMTPHost, c.SMTPPort)
+	address := net.JoinHostPort(c.Host, c.Port)
 	d := net.Dialer{Timeout: 30 * time.Second}
-	config := &tls.Config{ServerName: c.SMTPHost, MinVersion: tls.VersionTLS12}
+	config := &tls.Config{ServerName: c.Host, MinVersion: tls.VersionTLS12}
 	var conn net.Conn
-	if c.SMTPMode == "tls" {
+	if c.Mode == "tls" {
 		conn, err = tls.DialWithDialer(&d, "tcp", address, config)
 	} else {
 		conn, err = d.Dial("tcp", address)
@@ -111,12 +134,12 @@ func sendSMTP(c Config, recipient, subject, message string) error {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(60 * time.Second))
-	client, err := smtp.NewClient(conn, c.SMTPHost)
+	client, err := smtp.NewClient(conn, c.Host)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	if c.SMTPMode != "tls" {
+	if c.Mode != "tls" {
 		if ok, _ := client.Extension("STARTTLS"); !ok {
 			return fmt.Errorf("STARTTLS indisponible")
 		}
@@ -124,8 +147,8 @@ func sendSMTP(c Config, recipient, subject, message string) error {
 			return err
 		}
 	}
-	if c.SMTPUser != "" {
-		if err = client.Auth(smtp.PlainAuth("", c.SMTPUser, c.SMTPPassword, c.SMTPHost)); err != nil {
+	if c.User != "" {
+		if err = client.Auth(smtp.PlainAuth("", c.User, c.Password, c.Host)); err != nil {
 			return err
 		}
 	}

@@ -13,9 +13,8 @@ import (
 )
 
 type Config struct {
-	Host, Port, PublicURL, DataDir, AdminPassword, StatusPath      string
-	SecureCookie, Updates                                          bool
-	SMTPHost, SMTPPort, SMTPMode, SMTPUser, SMTPPassword, SMTPFrom string
+	Host, Port, PublicURL, DataDir, AdminPassword, StatusPath string
+	SecureCookie, Updates                                     bool
 }
 
 func env(k, def string) string {
@@ -28,16 +27,11 @@ func readConfig() Config {
 	_ = godotenv.Load()
 	data, err := filepath.Abs(env("DATA_DIR", "data"))
 	must(err)
+	portValue := env("PORT", "8088")
 	c := Config{
-		Host: env("HOST", "127.0.0.1"), Port: env("PORT", "8088"), PublicURL: strings.TrimRight(env("PUBLIC_URL", "http://localhost:8088"), "/"),
+		Host: env("HOST", "127.0.0.1"), Port: portValue, PublicURL: strings.TrimRight(env("PUBLIC_URL", "http://localhost:"+portValue), "/"),
 		DataDir: data, AdminPassword: env("ADMIN_PASSWORD", ""), SecureCookie: env("SECURE_COOKIE", "0") == "1",
 		Updates: env("UPDATE_ENABLED", "0") == "1", StatusPath: env("UPDATE_STATUS_PATH", filepath.Join(data, "update-status.json")),
-		SMTPHost: env("SMTP_HOST", ""), SMTPMode: env("SMTP_MODE", "starttls"), SMTPUser: env("SMTP_USER", ""), SMTPPassword: env("SMTP_PASSWORD", ""), SMTPFrom: env("SMTP_FROM", ""),
-	}
-	if c.SMTPMode == "tls" {
-		c.SMTPPort = env("SMTP_PORT", "465")
-	} else {
-		c.SMTPPort = env("SMTP_PORT", "587")
 	}
 	port, err := strconv.Atoi(c.Port)
 	if err != nil || port < 1 || port > 65535 {
@@ -49,9 +43,6 @@ func readConfig() Config {
 	}
 	if u.Scheme == "https" {
 		c.SecureCookie = true
-	}
-	if c.SMTPHost != "" && (c.SMTPFrom == "" || (c.SMTPMode != "tls" && c.SMTPMode != "starttls")) {
-		panic(fmt.Errorf("configuration SMTP invalide : expéditeur et TLS requis"))
 	}
 	return c
 }

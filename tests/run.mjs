@@ -22,14 +22,11 @@ const env = {
   ADMIN_PASSWORD: "Admin-Test-2026!",
   SECURE_COOKIE: "0",
   UPDATE_ENABLED: "1",
-  SMTP_HOST: "",
   UPDATE_STATUS_PATH: join(work, "status.json"),
-  BACKUP_ENABLED: "1",
   BACKUP_DIR: join(work, "backups"),
   TEST_URL: base,
   TEST_FIXTURE: join(work, "fixture.json"),
   TEST_ARTIFACTS: process.env.TEST_ARTIFACTS || work,
-  LOG_LEVEL: "warn",
 };
 const binary = resolve("bin/validahdah");
 await mkdir(env.BACKUP_DIR);

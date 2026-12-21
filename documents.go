@@ -152,7 +152,6 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 			run(q, "UPDATE documents SET locked=1,archived=1 WHERE id=?", id)
 		}
 		d := insert(q, "INSERT INTO documents(phase_id,root_id,revision,name,storage,pages,size,sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?)", f, root, number, name, storage, pages, size, hash, now())
-		run(q, "INSERT INTO notifications(project_id,document_id,email,created_at) VALUES(?,?,?,?)", p["project_id"], d, p["email"], now())
 		audit(q, p["project_id"], u.Name, "PDF ajouté", fmt.Sprintf("%s — Révision %02d", name, number))
 		return Row{"id": d, "name": name, "pages": pages, "revision": number}
 	})
@@ -289,7 +288,7 @@ func coordinate(v any) float64 {
 	return x
 }
 
-// Le nom seul ne suffit pas avec un mot de passe partagé par projet.
+// Identité du navigateur utilisée pour les droits sur les commentaires.
 func reviewerKey(r *http.Request, s Session) string {
 	if c, err := r.Cookie("vali_reviewer"); err == nil && len(c.Value) == 64 {
 		return digest("reviewer:" + c.Value)
@@ -336,6 +335,9 @@ func addComment(q Store, s Session, key string, d int64, access, b Row) int64 {
 	var owner any
 	if s.Role == "client" {
 		owner = key
+		if page == 0 && first(q, "SELECT 1 FROM comments WHERE document_id=? AND role='client' AND page=0", d) != nil {
+			fail(409, "Un commentaire général existe déjà pour cette révision. Modifiez-le.")
+		}
 	}
 	c := insert(q, "INSERT INTO comments(document_id,page,x,y,body,author,role,owner_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", d, page, x, y, clean(b["body"], 6000), s.Name, s.Role, owner, now())
 	touchReview(q, d)
@@ -346,14 +348,14 @@ func addComment(q Store, s Session, key string, d int64, access, b Row) int64 {
 func (a *App) comment(w http.ResponseWriter, r *http.Request) any {
 	s, d, b := a.auth(r, true), pathID(r), body(w, r)
 	return transact(a.db, func(q Store) any {
-		access := commentAccess(q, s, d)
+		access := reviewAccess(q, s, d)
 		return Row{"id": addComment(q, s, reviewerKey(r, s), d, access, b)}
 	})
 }
 func editableComment(q Store, s Session, key string, c int64) (int64, Row) {
 	comment := one(q, "SELECT document_id,role,author,owner_hash FROM comments WHERE id=?", c)
 	d := num(comment["document_id"])
-	access := commentAccess(q, s, d)
+	access := reviewAccess(q, s, d)
 	if str(comment["role"]) != s.Role || (s.Role == "client" && (str(comment["author"]) != s.Name || str(comment["owner_hash"]) != key)) {
 		forbidden()
 	}
@@ -387,21 +389,15 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) any {
 			fail(409, "Cette ancienne révision est conservée dans l’historique.")
 		}
 		status := str(b["status"])
-		if (s.Role == "client" && status != "submitted" && status != "cancelled") || (s.Role == "admin" && status != "acknowledged") {
+		if (s.Role == "client" && status != "submitted") || (s.Role == "admin" && status != "acknowledged") {
 			bad("Décision invalide.")
 		}
 		if s.Role == "admin" && (b["version"] == nil || num(access["locked"]) != 0) {
 			fail(409, "Actualisez ou déverrouillez la relecture avant de répondre.")
 		}
 		checkVersion(q, d, b)
-		if s.Role == "client" {
-			pending := str(access["status"]) == "submitted"
-			if status == "submitted" && pending {
-				fail(409, "La relecture a déjà été envoyée.")
-			}
-			if status == "cancelled" && (!pending || b["version"] == nil) {
-				fail(409, "Actualisez la relecture. Aucun retour à annuler ou version manquante.")
-			}
+		if s.Role == "client" && first(q, "SELECT 1 FROM decisions WHERE document_id=? AND status='submitted'", d) != nil {
+			fail(409, "La relecture a déjà été envoyée.")
 		}
 		note := optionalText(b["note"], 4000)
 		if status == "acknowledged" && note == "" {
@@ -410,16 +406,11 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) any {
 		run(q, "INSERT INTO decisions(document_id,status,author,role,created_at,note) VALUES(?,?,?,?,?,?)", d, status, s.Name, s.Role, now(), note)
 		touchReview(q, d)
 		action := "Relecture envoyée"
-		if status == "cancelled" {
-			action = "Retour client annulé"
-		}
 		if status == "acknowledged" {
 			if num(access["archived"]) != 0 {
 				fail(409, "Ce document est archivé.")
 			}
 			run(q, "UPDATE documents SET locked=1 WHERE id=?", d)
-			p := activePhase(q, num(access["phase_id"]))
-			run(q, "INSERT INTO notifications(project_id,document_id,email,kind,message,created_at) VALUES(?,?,?,?,?,?)", access["project_id"], d, p["email"], "studio_response", note, now())
 			action = "Retour du studio et verrouillage"
 		}
 		audit(q, access["project_id"], s.Name, action, fmt.Sprintf("Document %d", d))

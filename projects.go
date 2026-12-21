@@ -71,7 +71,7 @@ func (a *App) registerProjects(m *http.ServeMux) {
 			if first(q, "SELECT 1 FROM projects WHERE id=? AND archived=0 AND access_enabled=1", p) == nil {
 				fail(409, "Régénérez le lien pour rétablir l’accès client.")
 			}
-			audit(q, p, s.Name, "Lien client créé", "Valide 30 jours")
+			audit(q, p, s.Name, "Lien client créé", "Valide jusqu’à révocation")
 			return a.createClientLink(q, p)
 		})
 	})
@@ -101,8 +101,6 @@ func (a *App) createProject(w http.ResponseWriter, r *http.Request) any {
 			}
 			selected = append(selected, name)
 		}
-	} else if v, exists := b["default_phases"]; exists && boolean(v) == 0 {
-		selected = nil
 	}
 	return transact(a.db, func(q Store) any {
 		p := insert(q, "INSERT INTO projects(name,client,email,description,created_at) VALUES(?,?,?,?,?)", name, client, mail, description, now())
@@ -124,7 +122,6 @@ func (a *App) getProject(w http.ResponseWriter, r *http.Request) any {
 	if s.Role == "admin" {
 		access := one(a.db, "SELECT email,access_enabled FROM projects WHERE id=?", p)
 		project["email"], project["access_enabled"] = access["email"], access["access_enabled"]
-		project["access_expires_at"] = one(a.db, "SELECT COALESCE(MAX(expires_at),0) AS expires_at FROM client_links WHERE project_id=? AND revoked_at IS NULL", p)["expires_at"]
 	}
 	phases := list(a.db, "SELECT id,name,position,archived FROM phases WHERE project_id=? AND (archived=0 OR ?='admin') ORDER BY archived,position,id", p, s.Role)
 	visible := make([]Row, 0, len(phases))
@@ -154,7 +151,6 @@ func (a *App) patchProject(w http.ResponseWriter, r *http.Request) any {
 			must(err)
 			if changed != 0 {
 				revokeClientAccess(q, p)
-				run(q, "UPDATE notifications SET email=? WHERE project_id=? AND status='pending'", address, p)
 			}
 		}
 		if v, ok := b["description"]; ok {
@@ -206,14 +202,11 @@ func (a *App) createPhase(w http.ResponseWriter, r *http.Request) any {
 }
 func (a *App) patchPhase(w http.ResponseWriter, r *http.Request) any {
 	s, f, b := a.admin(r, true), pathID(r), body(w, r)
-	phase := one(a.db, "SELECT project_id,name FROM phases WHERE id=?", f)
+	phase := one(a.db, "SELECT project_id FROM phases WHERE id=?", f)
 	p := phase["project_id"]
 	return transact(a.db, func(q Store) any {
 		if v, ok := b["name"]; ok {
 			name := clean(v, 160)
-			if name != str(phase["name"]) && (slices.Contains(defaultPhases, str(phase["name"])) || slices.Contains(defaultPhases, name)) {
-				bad("Les noms des phases standard sont fixes.")
-			}
 			run(q, "UPDATE phases SET name=? WHERE id=?", name, f)
 		}
 		if v, ok := b["position"]; ok {

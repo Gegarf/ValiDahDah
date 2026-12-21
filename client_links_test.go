@@ -16,7 +16,7 @@ func TestClientLinksAndNotifications(t *testing.T) {
 	p := insert(db, "INSERT INTO projects(name,client,email,created_at) VALUES(?,?,?,?)", "Projet", "Client", "client@example.com", now())
 	f := insert(db, "INSERT INTO phases(project_id,name,position) VALUES(?,?,?)", p, "Esquisse", 1)
 	d := insert(db, "INSERT INTO documents(phase_id,name,storage,pages,size,sha256,created_at) VALUES(?,?,?,?,?,?,?)", f, "Plan", "test.pdf", 1, 1, digest("pdf"), now())
-	run(db, "INSERT INTO notifications(project_id,document_id,email,created_at) VALUES(?,?,?,?)", p, d, "client@example.com", now())
+	run(db, "INSERT INTO notifications(project_id,document_id,email,kind,created_at) VALUES(?,?,?,'document',?)", p, d, "client@example.com", now())
 	n := a.nextNotification()
 	if n == nil || !strings.Contains(str(n["link"]), "?document=") {
 		t.Fatal("lien de notification absent")
@@ -27,9 +27,9 @@ func TestClientLinksAndNotifications(t *testing.T) {
 	if err != nil || len(decoded) != 32 {
 		t.Fatal("secret aléatoire invalide")
 	}
-	row := one(db, "SELECT token_hash,expires_at,revoked_at FROM client_links WHERE project_id=?", p)
-	if row["token_hash"] != digest(token) || row["revoked_at"] != nil || num(row["expires_at"]) < unix()+29*86400 {
-		t.Fatal("empreinte ou expiration incorrecte")
+	row := one(db, "SELECT token_hash,revoked_at FROM client_links WHERE project_id=?", p)
+	if row["token_hash"] != digest(token) || row["revoked_at"] != nil {
+		t.Fatal("empreinte ou révocation incorrecte")
 	}
 	request := func() *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, str(n["link"]), nil)
@@ -44,14 +44,13 @@ func TestClientLinksAndNotifications(t *testing.T) {
 			t.Fatal("le lien doit fonctionner plusieurs fois")
 		}
 	}
-	if got := num(one(db, "SELECT MAX(expires) AS expiry FROM sessions WHERE project_id=?", p)["expiry"]); got != num(row["expires_at"]) {
-		t.Fatal("la session dépasse la date d’expiration du lien")
-	}
-	run(db, "UPDATE client_links SET expires_at=? WHERE token_hash=?", unix()-1, digest(token))
-	if request().Header().Get("Location") != "/projet?access=invalid" {
-		t.Fatal("lien expiré accepté")
+	if got := num(one(db, "SELECT MAX(expires) AS expiry FROM sessions WHERE project_id=?", p)["expiry"]); got < unix()+604790 {
+		t.Fatal("la session client doit être renouvelable")
 	}
 	revokeClientAccess(db, p)
+	if request().Header().Get("Location") != "/projet?access=invalid" {
+		t.Fatal("lien révoqué accepté")
+	}
 	if a.nextNotification() != nil || first(db, "SELECT 1 FROM sessions WHERE project_id=?", p) != nil {
 		t.Fatal("accès révoqué recréé par la file SMTP")
 	}

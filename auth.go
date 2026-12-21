@@ -13,10 +13,11 @@ import (
 type Session struct {
 	Role, Name, CSRF, TokenHash string
 	ProjectID                   any
+	MustChangePassword          bool
 }
 
 func (s Session) public() Row {
-	return Row{"role": s.Role, "name": s.Name, "csrf": s.CSRF, "project_id": s.ProjectID}
+	return Row{"role": s.Role, "name": s.Name, "csrf": s.CSRF, "project_id": s.ProjectID, "must_change_password": s.MustChangePassword}
 }
 func (a *App) auth(r *http.Request, write bool) Session {
 	cookie, err := r.Cookie("vali_session")
@@ -31,6 +32,12 @@ func (a *App) auth(r *http.Request, write bool) Session {
 	s := Session{Role: str(row["role"]), Name: str(row["name"]), CSRF: str(row["csrf"]), ProjectID: row["project_id"], TokenHash: h}
 	if write && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(s.CSRF)) != 1 {
 		forbidden()
+	}
+	if s.Role == "admin" && first(a.db, "SELECT 1 FROM settings WHERE key='admin_setup_required'") != nil {
+		s.MustChangePassword = true
+		if r.URL.Path != "/api/session" && r.URL.Path != "/api/admin/password" && r.URL.Path != "/api/logout" {
+			fail(403, "Changez le mot de passe initial.")
+		}
 	}
 	return s
 }
@@ -53,7 +60,7 @@ const reviewStatusSQL = `COALESCE((
 ), 'review')`
 
 func docAccess(q Store, s Session, id int64) Row {
-	d := one(q, `SELECT f.project_id,d.phase_id,d.archived,d.locked,d.pages,COALESCE(d.root_id,d.id) AS root_id,d.revision,`+supersededSQL+` AS superseded,`+reviewStatusSQL+` AS status
+	d := one(q, `SELECT f.project_id,d.phase_id,d.archived,d.locked,d.pages,COALESCE(d.root_id,d.id) AS root_id,d.revision,`+supersededSQL+` AS superseded
 		FROM documents d
 		JOIN phases f ON f.id=d.phase_id
 		JOIN projects p ON p.id=f.project_id
@@ -70,14 +77,6 @@ func reviewAccess(q Store, s Session, id int64) Row {
 	return d
 }
 
-func commentAccess(q Store, s Session, id int64) Row {
-	d := reviewAccess(q, s, id)
-	if s.Role == "client" && str(d["status"]) == "submitted" {
-		fail(409, "Annulez votre retour pour modifier vos commentaires.")
-	}
-	return d
-}
-
 func throttle(q Store, bucket string, max int64) {
 	run(q, "DELETE FROM login_attempts WHERE reset_at<=?", unix())
 	run(q, "INSERT INTO login_attempts VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET count=count+1", bucket, unix()+600)
@@ -86,10 +85,8 @@ func throttle(q Store, bucket string, max int64) {
 	}
 }
 
-const clientLinkLifetime = 30 * 24 * 60 * 60
-
 func (a *App) cookie(raw string, expire bool) *http.Cookie {
-	c := &http.Cookie{Name: "vali_session", Value: raw, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookie, SameSite: http.SameSiteStrictMode, MaxAge: 604800, Expires: time.Now().Add(7 * 24 * time.Hour)}
+	c := &http.Cookie{Name: "vali_session", Value: raw, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookie, SameSite: http.SameSiteLaxMode, MaxAge: 604800, Expires: time.Now().Add(7 * 24 * time.Hour)}
 	if expire {
 		c.MaxAge = -1
 		c.Expires = time.Unix(0, 0)
@@ -113,7 +110,6 @@ func (a *App) issueSession(w http.ResponseWriter, r *http.Request, s Session, ex
 	cookie.MaxAge = int(expires - unix())
 	if s.Role == "client" {
 		cookie.Secure = true
-		cookie.SameSite = http.SameSiteLaxMode
 		identity, err := r.Cookie("vali_reviewer")
 		key := randomHex(32)
 		if err == nil && len(identity.Value) == 64 {
@@ -138,7 +134,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) any {
 		fail(401, "Mot de passe incorrect.")
 	}
 	run(a.db, "DELETE FROM login_attempts WHERE bucket='admin'")
-	return a.issueSession(w, r, Session{Role: "admin", Name: "DahDah Studio"}, unix()+604800).public()
+	return a.issueSession(w, r, Session{Role: "admin", Name: "DahDah Studio", MustChangePassword: first(a.db, "SELECT 1 FROM settings WHERE key='admin_setup_required'") != nil}, unix()+604800).public()
 }
 
 func (a *App) logout(w http.ResponseWriter, r *http.Request) any {
@@ -154,15 +150,15 @@ func (a *App) createClientLink(q Store, project int64) Row {
 	_, err := rand.Read(secret[:])
 	must(err)
 	token := base64.RawURLEncoding.EncodeToString(secret[:])
-	expires := unix() + clientLinkLifetime
-	run(q, "INSERT INTO client_links(token_hash,project_id,expires_at) VALUES(?,?,?)", digest(token), project, expires)
-	return Row{"link": a.cfg.PublicURL + "/r/" + token, "expires_at": expires}
+	run(q, "INSERT INTO client_links(token_hash,project_id) VALUES(?,?)", digest(token), project)
+	return Row{"link": a.cfg.PublicURL + "/r/" + token}
 }
 
 func revokeClientAccess(q Store, project int64) {
 	run(q, "UPDATE projects SET access_enabled=0 WHERE id=?", project)
 	run(q, "UPDATE client_links SET revoked_at=? WHERE project_id=? AND revoked_at IS NULL", unix(), project)
 	run(q, "DELETE FROM sessions WHERE project_id=?", project)
+	run(q, "DELETE FROM notifications WHERE project_id=? AND status!='sent'", project)
 }
 
 func (a *App) redeemClientLink(w http.ResponseWriter, r *http.Request) {
@@ -170,8 +166,8 @@ func (a *App) redeemClientLink(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	token := r.PathValue("token")
-	p := first(a.db, `SELECT p.id,p.client,l.expires_at FROM client_links l JOIN projects p ON p.id=l.project_id
- WHERE l.token_hash=? AND l.revoked_at IS NULL AND l.expires_at>? AND p.archived=0 AND p.access_enabled=1`, digest(token), unix())
+	p := first(a.db, `SELECT p.id,p.client FROM client_links l JOIN projects p ON p.id=l.project_id
+ WHERE l.token_hash=? AND l.revoked_at IS NULL AND p.archived=0 AND p.access_enabled=1`, digest(token))
 	if len(token) != 43 || p == nil {
 		http.Redirect(w, r, "/projet?access=invalid", http.StatusSeeOther)
 		return
@@ -181,13 +177,14 @@ func (a *App) redeemClientLink(w http.ResponseWriter, r *http.Request) {
 		target += "?document=" + strconv.FormatInt(document, 10)
 	}
 	if r.Method == http.MethodGet {
-		a.issueSession(w, r, Session{Role: "client", Name: str(p["client"]), ProjectID: p["id"]}, num(p["expires_at"]))
+		a.issueSession(w, r, Session{Role: "client", Name: str(p["client"]), ProjectID: p["id"]}, unix()+604800)
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func setAdminPasswordHash(q Store, replacement string) {
 	run(q, "UPDATE settings SET value=? WHERE key='admin_hash'", replacement)
+	run(q, "DELETE FROM settings WHERE key='admin_setup_required'")
 	run(q, "DELETE FROM sessions WHERE role='admin'")
 	run(q, "DELETE FROM login_attempts WHERE bucket IN ('admin','admin-password-change')")
 }
@@ -208,7 +205,7 @@ func (a *App) changeAdminPassword(w http.ResponseWriter, r *http.Request) any {
 	if !ok || !confirmed || p != confirmation {
 		bad("Les nouveaux mots de passe ne correspondent pas.")
 	}
-	if a.cfg.publicExposure() && p == defaultAdminPassword {
+	if p == defaultAdminPassword {
 		bad("Choisissez un mot de passe personnalisé pour le portail accessible sur le réseau.")
 	}
 	if verifyPassword(p, str(h["value"])) {

@@ -123,8 +123,6 @@ func createAnnotatedPDF(ctx context.Context, dataDir, storage string, remarks, d
 		switch str(d["status"]) {
 		case "submitted":
 			label = "Retour du client validé"
-		case "cancelled":
-			label = "Retour du client annulé"
 		case "acknowledged":
 			label = "Retour du studio"
 		}

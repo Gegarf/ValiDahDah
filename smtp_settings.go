@@ -13,7 +13,7 @@ import (
 type smtpSettings struct{ Host, Port, Mode, User, Password, From string }
 
 func (c Config) smtpSettings() smtpSettings {
-	s := smtpSettings{c.SMTPHost, c.SMTPPort, c.SMTPMode, c.SMTPUser, c.SMTPPassword, c.SMTPFrom}
+	s := smtpSettings{Port: "587", Mode: "starttls"}
 	data, err := os.ReadFile(filepath.Join(c.DataDir, "smtp.json"))
 	if err == nil {
 		must(json.Unmarshal(data, &s))
@@ -21,11 +21,6 @@ func (c Config) smtpSettings() smtpSettings {
 		must(err)
 	}
 	return s
-}
-func (c Config) withSMTP() Config {
-	s := c.smtpSettings()
-	c.SMTPHost, c.SMTPPort, c.SMTPMode, c.SMTPUser, c.SMTPPassword, c.SMTPFrom = s.Host, s.Port, s.Mode, s.User, s.Password, s.From
-	return c
 }
 func (a *App) getSMTP(w http.ResponseWriter, r *http.Request) any {
 	a.admin(r, false)

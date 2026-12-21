@@ -1,11 +1,11 @@
 export type Role = "admin" | "client";
-export type ReviewStatus =
-  "review" | "submitted" | "cancelled" | "acknowledged";
+export type ReviewStatus = "review" | "submitted" | "acknowledged";
 export interface Auth {
   role: Role;
   project_id: number | null;
   name: string;
   csrf: string;
+  must_change_password?: boolean;
 }
 export interface ProjectBase {
   id: number;
@@ -55,7 +55,6 @@ export interface Phase {
 export interface Project extends ProjectBase {
   phases: Phase[];
   access_enabled?: number;
-  access_expires_at?: number;
 }
 export interface Pin {
   page: number;
@@ -93,7 +92,7 @@ export interface Doc extends Omit<DocumentSummary, "comments" | "status"> {
 }
 export interface Notification {
   id: number;
-  kind: "document" | "studio_response";
+  kind: "document" | "reminder";
   project_name: string;
   document_name: string;
   email: string;
@@ -112,7 +111,6 @@ export interface Audit {
 export interface UpdateStatus {
   status?: string;
   repo?: string;
-  branch?: string;
   current_version?: string;
   remote_version?: string;
   release_notes?: string;

@@ -200,7 +200,6 @@ function pill(status: string) {
   let labels: Record<string, string> = {
     review: "À réviser",
     submitted: "Retour envoyé",
-    cancelled: "Retour annulé",
     acknowledged: "Retour du studio",
     locked: "Verrouillé",
     archived: "Archivé",
@@ -226,7 +225,7 @@ function toast(text: string) {
 }
 async function refreshReviewAlerts() {
   const notice = $("#reviewAlerts");
-  if (!isAdmin()) {
+  if (!isAdmin() || state.auth?.must_change_password) {
     reviewAlerts = [];
     notice.hidden = true;
     notice.innerHTML = "";
@@ -238,9 +237,6 @@ async function refreshReviewAlerts() {
   try {
     const next = await api<ReviewAlert[]>("/reviews/pending");
     if (state.auth !== session || !isAdmin()) return;
-    const fresh = next.filter(
-      (r) => !reviewAlerts.some((old) => old.decision_id === r.decision_id),
-    );
     const changed =
       next.map((r) => r.decision_id).join() !==
       reviewAlerts.map((r) => r.decision_id).join();
@@ -257,18 +253,6 @@ async function refreshReviewAlerts() {
         : "";
     if (changed && state.view === "dashboard" && $("#projectsList"))
       renderProjects($("#projectSearch").value);
-    if (fresh.length)
-      toast(
-        fresh.length === 1
-          ? fresh[0].client_name +
-              " a validé sa relecture — " +
-              fresh[0].document_name
-          : count(
-              fresh.length,
-              "nouveau retour client",
-              "nouveaux retours clients",
-            ) + ".",
-      );
   } catch {
   } finally {
     reviewPoll = false;
@@ -364,7 +348,7 @@ function loginPage() {
     app.innerHTML =
       '<div class="login"><div class="login-left">' +
       brand() +
-      '<section class="login-form"><div class="eyebrow">Votre espace projet</div><h1>Accès au projet</h1><p>Votre lien a expiré, a été révoqué ou votre session est terminée. Ouvrez votre lien privé reçu par e-mail ou demandez-en un nouveau au studio.</p></section></div></div>';
+      '<section class="login-form"><div class="eyebrow">Votre espace projet</div><h1>Accès au projet</h1><p>Votre lien a été révoqué ou votre session est terminée. Ouvrez votre lien privé reçu par e-mail ou demandez-en un nouveau au studio.</p></section></div></div>';
     return;
   }
   app.innerHTML =
@@ -403,7 +387,7 @@ function shell(content: string, crumb = "", view = "dashboard") {
     brand(true) +
     '<nav><div class="side-label">ESPACE DE TRAVAIL</div>' +
     (isAdmin()
-      ? ["dashboard", "notifications", "settings"]
+      ? ["dashboard", "settings"]
           .map(
             (v, i) =>
               '<button class="nav-btn ' +
@@ -411,9 +395,9 @@ function shell(content: string, crumb = "", view = "dashboard") {
               '" data-action="' +
               v +
               '">' +
-              icon(["grid", "mail", "settings"][i]) +
+              icon(["grid", "settings"][i]) +
               "<span>" +
-              ["Projets", "Notifications", "Paramètres"][i] +
+              ["Projets", "Paramètres"][i] +
               "</span></button>",
           )
           .join("")
@@ -568,9 +552,7 @@ function renderProject() {
     (admin
       ? "<p>" +
         (p.access_enabled && !p.archived
-          ? p.access_expires_at! > Date.now() / 1000
-            ? "Accès client actif"
-            : "Liens expirés"
+          ? "Accès client actif"
           : "Accès client coupé") +
         "</p>"
       : "") +
@@ -602,6 +584,7 @@ function renderProject() {
     '</h2><div class="row">' +
     (admin
       ? btn("history", "Historique", "clock") +
+        btn("project-mail", "Envois d’e-mails", "mail") +
         '<a class="btn" href="/api/projects/' +
         p.id +
         '/export" download>' +
@@ -686,6 +669,19 @@ function phaseHTML(f: Phase) {
               "</small></div>" +
               pill(d.archived && !d.superseded ? "archived" : d.status) +
               (d.locked ? pill("locked") : "") +
+              (isAdmin() &&
+              !d.archived &&
+              !f.archived &&
+              !state.project!.archived &&
+              state.project!.access_enabled
+                ? btn(
+                    "notify-client",
+                    "E-mail",
+                    "mail",
+                    "small",
+                    'data-id="' + d.id + '"',
+                  )
+                : "") +
               icon("chevron") +
               "</div>",
           )
@@ -801,23 +797,17 @@ async function newProject() {
     async (f) => {
       let v: Record<string, unknown> = Object.fromEntries(f);
       v.phases = f.getAll("phases");
-      let r = await api<{ id: number; link: string; expires_at: number }>(
-        "/projects",
-        "POST",
-        v,
-      );
+      let r = await api<{ id: number; link: string }>("/projects", "POST", v);
       dialog.close();
       await openProject(r.id);
       shareProject(r);
     },
   );
 }
-function shareProject(access: { link: string; expires_at: number }) {
+function shareProject(access: { link: string }) {
   modal(
     "Partager le projet",
-    '<div class="stack"><p>Le client peut ouvrir ce lien privé jusqu’au ' +
-      es(date(new Date(access.expires_at * 1000).toISOString())) +
-      '.</p><div class="eyebrow">Lien client</div><div class="linkbox" id="shareUrl">' +
+    '<div class="stack"><p>Ce lien privé reste valable jusqu’à ce que vous coupiez ou régénériez l’accès.</p><div class="eyebrow">Lien client</div><div class="linkbox" id="shareUrl">' +
       es(access.link) +
       "</div>" +
       btn("copy-link", "Copier le lien", "copy", "primary") +
@@ -853,9 +843,16 @@ async function manageClientAccess(
   button: HTMLElement & { disabled?: boolean },
 ) {
   const p = state.project!;
+  if (
+    regenerate &&
+    !confirm(
+      "Régénérer le lien ? Tous les anciens liens et les sessions du client seront immédiatement invalidés.",
+    )
+  )
+    return;
   button.disabled = true;
   try {
-    const result = await api<{ link: string; expires_at: number }>(
+    const result = await api<{ link: string }>(
       "/projects/" +
         p.id +
         (regenerate ? "/regenerate-link" : "/revoke-access"),
@@ -881,9 +878,7 @@ async function phaseModal(id?: number) {
           "name",
           "Nom de la phase",
           phase.name,
-          templates.includes(phase.name)
-            ? "readonly"
-            : 'required maxlength="160"',
+          'required maxlength="160"',
         ) +
           field(
             "position",
@@ -984,7 +979,7 @@ function uploadModal(id: number, revision = false) {
           )) +
         '<label>Document PDF<input type="file" name="file" accept="application/pdf,.pdf" required></label><small>100 Mo maximum · Plusieurs pages acceptées.</small><div class="info">' +
         icon("mail") +
-        " Un e-mail de demande de validation sera automatiquement mis en file d’envoi pour le client.</div>",
+        " Vous pourrez prévenir le client depuis le document.</div>",
       "Téléverser le PDF",
     ),
     async (d, f) => {
@@ -1002,7 +997,7 @@ function uploadModal(id: number, revision = false) {
       );
       dialog.close();
       await openProject(state.project!.id);
-      toast(r.name + " ajouté. Notification mise en file.");
+      toast(r.name + " ajouté.");
       await openDoc(r.id);
     },
   );
@@ -1031,58 +1026,51 @@ async function auditModal() {
       : '<p class="muted">Aucune action enregistrée.</p>',
   );
 }
-async function notifications() {
-  closePDF();
-  let n = await api<Notification[]>("/notifications");
-  shell(
-    '<div class="page-head"><div><h1>Notifications</h1><p>Suivi des e-mails de relecture et des retours du studio.</p></div>' +
-      btn("notifications", "Actualiser", "refresh") +
-      "</div>" +
-      (n.length
-        ? '<div class="tablewrap"><table class="table"><thead><tr><th>Document / projet</th><th>Destinataire</th><th>Statut</th><th>Envoi</th><th></th></tr></thead><tbody>' +
-          n
+async function projectMailModal() {
+  const project = state.project!;
+  const notifications = await api<Notification[]>(
+    "/projects/" + project.id + "/notifications",
+  );
+  modal(
+    "Envois d’e-mails",
+    btn("project-mail", "Actualiser", "refresh", "small") +
+      (notifications.length
+        ? '<div class="stack">' +
+          notifications
             .map(
               (x) =>
-                "<tr><td><strong>" +
+                '<div class="details"><div class="spread"><strong>' +
                 es(x.document_name) +
-                "</strong><br><small>" +
-                es(x.project_name) +
-                " · " +
-                (x.kind === "studio_response"
-                  ? "Retour du studio"
-                  : "Nouveau PDF") +
-                "</small></td><td>" +
-                es(x.email) +
-                "</td><td>" +
+                "</strong>" +
                 pill(x.status) +
-                "<br><small>" +
-                es(x.last_error) +
-                "</small></td><td>" +
+                "</div><p>" +
+                (x.kind === "reminder" ? "Relance" : "Nouveau PDF") +
+                " · " +
+                es(x.email) +
+                "</p><small>" +
                 date(x.created_at) +
-                "<br><small>" +
-                x.attempts +
-                " tentative(s)</small></td><td>" +
-                (x.status === "sent"
-                  ? ""
-                  : btn(
+                " · " +
+                count(x.attempts, "tentative") +
+                "</small>" +
+                (x.last_error
+                  ? '<p class="muted">' + es(x.last_error) + "</p>"
+                  : "") +
+                (x.status !== "sent"
+                  ? '<div class="row">' +
+                    btn(
                       "retry-mail",
                       "Relancer",
                       "refresh",
                       "small",
                       'data-id="' + x.id + '"',
-                    )) +
-                "</td></tr>",
+                    ) +
+                    "</div>"
+                  : "") +
+                "</div>",
             )
             .join("") +
-          "</tbody></table></div>"
-        : empty(
-            "Aucune notification",
-            "Les demandes de validation seront automatiquement listées après chaque envoi de PDF.",
-            "",
-            "mail",
-          )),
-    "<strong>Notifications</strong>",
-    "notifications",
+          "</div>"
+        : '<p class="muted">Aucun e-mail pour ce projet.</p>'),
   );
 }
 function updatePanel(s: Settings) {
@@ -1114,7 +1102,6 @@ function updatePanel(s: Settings) {
     (s.updates_enabled
       ? '<p style="overflow-wrap:anywhere">Dépôt : ' +
         es(u.repo || "Dépôt GitHub configuré") +
-        (u.branch ? " · " + es(u.branch) : "") +
         "</p><p>Version installée : <strong>" +
         es(u.current_version || "v" + s.version) +
         "</strong></p><p>Dernière version stable : <strong>" +
@@ -1155,20 +1142,24 @@ function updatePanel(s: Settings) {
           "primary",
           busy || u.status !== "available" ? "disabled" : "",
         ) +
-        '</div><small style="display:block;margin-top:8px">Vérification automatique toutes les 10 minutes. Versions stables uniquement. Installation sur confirmation, avec sauvegarde préalable.</small>'
+        '</div><small style="display:block;margin-top:8px">Vérification sur demande. Installation sur confirmation, avec sauvegarde préalable.</small>'
       : '<div class="rule"></div><div class="warning">Le service de mise à jour n’est pas activé. Configurez votre dépôt GitHub lors de l’installation systemd (voir le guide).</div>')
   );
 }
-function changeAdminPassword() {
+function changeAdminPassword(initial = false) {
   modal(
-    "Modifier le mot de passe administrateur",
+    initial
+      ? "Première connexion — Choisir un mot de passe"
+      : "Modifier le mot de passe administrateur",
     form(
-      field(
-        "current_password",
-        "Mot de passe actuel",
-        "",
-        'required type="password" autocomplete="current-password" maxlength="256"',
-      ) +
+      (initial
+        ? '<input type="hidden" name="current_password" value="ValiDahDah!!">'
+        : field(
+            "current_password",
+            "Mot de passe actuel",
+            "",
+            'required type="password" autocomplete="current-password" maxlength="256"',
+          )) +
         field(
           "password",
           "Nouveau mot de passe",
@@ -1182,7 +1173,7 @@ function changeAdminPassword() {
           'required type="password" autocomplete="new-password" minlength="12" maxlength="256"',
         ) +
         '<div class="warning">12 caractères minimum. Après la modification, toutes les sessions d’administration seront déconnectées. Les accès clients restent inchangés.</div>',
-      "Modifier le mot de passe",
+      initial ? "Choisir le mot de passe" : "Modifier le mot de passe",
     ),
     async (f) => {
       if (f.get("password") !== f.get("confirm_password"))
@@ -1200,6 +1191,53 @@ function changeAdminPassword() {
       state.project = null;
       loginPage();
       toast("Mot de passe administrateur modifié. Reconnectez-vous.");
+    },
+  );
+}
+async function emailTemplatesModal() {
+  const t = await api<Record<string, string>>("/settings/email-templates");
+  modal(
+    "Modèles d’e-mails",
+    form(
+      "<p>Variables disponibles : {portail}, {projet}, {document}, {lien}. Le lien est obligatoire dans chaque message.</p>" +
+        field(
+          "document_subject",
+          "Nouveau document — objet",
+          t.document_subject,
+          'required maxlength="300"',
+        ) +
+        textarea("document_body", "Message", t.document_body) +
+        field(
+          "reminder_subject",
+          "Relance — objet",
+          t.reminder_subject,
+          'required maxlength="300"',
+        ) +
+        textarea("reminder_body", "Message", t.reminder_body),
+    ),
+    async (data) => {
+      await api("/settings/email-templates", "PATCH", Object.fromEntries(data));
+      dialog.close();
+      toast("Modèles enregistrés.");
+    },
+  );
+}
+function notifyModal(id: number) {
+  modal(
+    "Envoyer un e-mail au client",
+    form(
+      "<p>Destinataire : <strong>" +
+        es(state.project?.email || "") +
+        "</strong></p>" +
+        '<label>Modèle<select name="kind"><option value="document">Nouveau document</option><option value="reminder">Relance de relecture</option></select></label>',
+      "Envoyer",
+    ),
+    async (data) => {
+      await api("/documents/" + id + "/notify", "POST", {
+        kind: data.get("kind"),
+      });
+      dialog.close();
+      toast("E-mail mis en file d’envoi.");
     },
   );
 }
@@ -1231,6 +1269,7 @@ async function settings() {
         : '<span class="pill changes">Non configuré</span>') +
       '</p><div class="row" style="margin-top:12px">' +
       btn("smtp-settings", "Configurer SMTP", "mail") +
+      btn("email-templates", "Modèles d’e-mails", "edit") +
       '</div></section><section class="details" id="updatePanel">' +
       updatePanel(s) +
       "</section></div>",
@@ -1565,10 +1604,7 @@ function revisionHistory() {
 }
 function canWrite() {
   const d = state.doc!;
-  return (
-    isAdmin() ||
-    (!d.locked && !d.superseded && d.decisions[0]?.status !== "submitted")
-  );
+  return isAdmin() || (!d.locked && !d.superseded);
 }
 
 function unsent() {
@@ -1703,13 +1739,16 @@ function renderComments() {
   const oldScroll = oldList?.scrollTop || 0;
   const atBottom =
     !oldList || oldList.scrollHeight - oldList.clientHeight - oldScroll < 40;
+  const general = d.comments.find((c) => c.role === "client" && c.page === 0);
   const comments = d.comments.filter(
     (c) =>
+      c === general ||
       state.filter === "all" ||
       (state.filter === "page" && c.page === state.page),
   );
   const entries = comments.map((c) => ({
     date: c.created_at,
+    pinned: c === general,
     html:
       '<div class="comment-card ' +
       (state.selected === c.id ? "active" : "") +
@@ -1753,9 +1792,12 @@ function renderComments() {
       "</div></div>",
   }));
   if (state.filter === "all") {
-    for (const decision of d.decisions) {
+    for (const decision of d.decisions
+      .filter((decision) => decision.status === "acknowledged")
+      .slice(0, 1)) {
       entries.push({
         date: decision.created_at,
+        pinned: false,
         html:
           '<div class="conversation-decision"><div class="spread"><strong>' +
           es(decision.author) +
@@ -1771,6 +1813,8 @@ function renderComments() {
     }
   }
   entries.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+  const pinned = entries.filter((e) => e.pinned);
+  const discussion = entries.filter((e) => !e.pinned);
   pane.innerHTML =
     '<div class="comment-head"><div class="spread"><h2>Discussion <span class="muted" style="font-size:13px;font-weight:400">' +
     d.comments.length +
@@ -1798,20 +1842,28 @@ function renderComments() {
           "</button>",
       )
       .join("") +
-    '</div></div><div class="comment-list">' +
-    (entries.length
-      ? entries.map((e) => e.html).join("")
+    "</div></div>" +
+    (pinned.length
+      ? '<div class="general-comment">' +
+        pinned.map((e) => e.html).join("") +
+        "</div>"
+      : "") +
+    '<div class="comment-list">' +
+    (discussion.length
+      ? discussion.map((e) => e.html).join("")
       : '<div class="comment-empty">' +
         icon("message") +
         "<strong>Aucun échange dans cette discussion</strong><span>" +
         (canWrite()
-          ? "Écrivez un commentaire ou cliquez sur un point du PDF pour ajouter un repère."
+          ? general && !isAdmin()
+            ? "Cliquez sur le PDF pour ajouter un repère ou modifiez votre commentaire général."
+            : "Écrivez un commentaire ou cliquez sur un point du PDF pour ajouter un repère."
           : d.locked || d.superseded
             ? "La relecture est verrouillée."
             : "Votre retour a été envoyé au studio.") +
         "</span></div>") +
     "</div>" +
-    (canWrite()
+    (canWrite() && (isAdmin() || !general || state.draft)
       ? '<div class="compose"><div class="spread"><strong>' +
         (state.draft?.editId
           ? "Modifier la remarque"
@@ -1909,15 +1961,14 @@ function decisionPanel(d: Doc) {
     pill(last?.status || "review") +
     "</div>";
   if (!isAdmin()) {
-    html += canWrite()
-      ? '<div class="row">' +
-        btn("finish-review", "Valider la relecture", "check", "primary") +
-        "</div><small>Vous pourrez annuler votre retour jusqu’au verrouillage du studio.</small>"
-      : !d.locked && !d.superseded && last?.status === "submitted"
-        ? '<div class="info">Votre retour est en attente du studio.</div><div class="row">' +
-          btn("cancel-review", "Annuler mon retour", "close", "small") +
-          "</div><small>Vous pourrez reprendre vos commentaires et envoyer un nouveau retour.</small>"
-        : '<div class="info">Relecture clôturée par le studio. Les échanges restent consultables.</div>';
+    html +=
+      d.locked || d.superseded
+        ? '<div class="info">Relecture clôturée par le studio. Les échanges restent consultables.</div>'
+        : d.decisions.some((decision) => decision.status === "submitted")
+          ? '<div class="info">Votre retour a été envoyé. Vous pouvez encore modifier vos commentaires.</div>'
+          : '<div class="row">' +
+            btn("finish-review", "Valider la relecture", "check", "primary") +
+            "</div>";
   }
   if (!state.draft && !unsent())
     html +=
@@ -1939,14 +1990,27 @@ function decisionPanel(d: Doc) {
       !d.archived &&
       !state.project!.archived &&
       !state.project!.phases.find((f) => f.id === d.phase_id)?.archived
-        ? btn("new-revision", "Nouvelle révision", "upload", "small")
+        ? btn("new-revision", "Nouvelle révision", "upload", "small") +
+          (state.project!.access_enabled
+            ? btn(
+                "notify-client",
+                "E-mail",
+                "mail",
+                "small",
+                'data-id="' + d.id + '"',
+              )
+            : "")
         : "") +
       "</div>";
   return html + "</div>";
 }
 function decisionModal() {
   const d = state.doc!;
-  if (!canWrite()) return;
+  if (
+    !canWrite() ||
+    d.decisions.some((decision) => decision.status === "submitted")
+  )
+    return;
   if (unsent() || state.draft) {
     toast("Envoyez ou annulez le commentaire en cours.");
     return;
@@ -1954,7 +2018,7 @@ function decisionModal() {
   modal(
     "Envoyer votre retour",
     form(
-      "<p>Confirmer l’envoi de vos commentaires au studio ? Vous pourrez les modifier en annulant votre retour tant que le studio n’a pas verrouillé le document.</p>",
+      "<p>Confirmer l’envoi de vos commentaires au studio ? Vous pourrez encore les modifier tant que le studio n’a pas verrouillé le document.</p>",
       "Confirmer l’envoi",
     ),
     async () => {
@@ -1965,32 +2029,6 @@ function decisionModal() {
       dialog.close();
       await reloadDoc(true);
       toast("Retour envoyé au studio.");
-    },
-  );
-}
-function cancelReviewModal() {
-  const d = state.doc!;
-  if (
-    isAdmin() ||
-    d.locked ||
-    d.superseded ||
-    d.decisions[0]?.status !== "submitted"
-  )
-    return;
-  modal(
-    "Annuler votre retour",
-    form(
-      "<p>Annuler votre retour et reprendre vos commentaires ?</p>",
-      "Annuler mon retour",
-    ),
-    async () => {
-      await api("/documents/" + d.id + "/decisions", "POST", {
-        status: "cancelled",
-        version: d.version,
-      });
-      dialog.close();
-      await reloadDoc(true);
-      toast("Retour annulé. Vous pouvez modifier vos commentaires.");
     },
   );
 }
@@ -2007,7 +2045,7 @@ function studioReviewModal() {
         es(d.name) +
         "</strong></p>" +
         textarea("note", "Réponse globale au client (facultative)") +
-        '<div class="info">Le retour du studio apparaîtra dans la discussion et sera envoyé par e-mail. Le client pourra consulter le PDF et les échanges en lecture seule jusqu’à la prochaine révision.</div>',
+        '<div class="info">Le retour du studio apparaîtra dans la discussion. Le client pourra consulter le PDF et les échanges en lecture seule jusqu’à la prochaine révision.</div>',
       "Envoyer et verrouiller",
     ),
     async (data) => {
@@ -2152,6 +2190,11 @@ async function start() {
       await openDoc(doc);
     else renderProject();
   } else if (isAdmin()) {
+    if (state.auth?.must_change_password) {
+      loginPage();
+      changeAdminPassword(true);
+      return;
+    }
     await dashboard();
     void refreshReviewAlerts();
   } else {
@@ -2187,9 +2230,6 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "dashboard":
       await dashboard();
       break;
-    case "notifications":
-      await notifications();
-      break;
     case "settings":
       await settings();
       break;
@@ -2222,16 +2262,12 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       break;
     case "share": {
       const p = state.project!;
-      const result = await api<{ link: string; expires_at: number }>(
+      const result = await api<{ link: string }>(
         "/projects/" + p.id + "/share-link",
         "POST",
         {},
       );
       if (state.project?.id === p.id && state.view === "project") {
-        p.access_expires_at = Math.max(
-          p.access_expires_at || 0,
-          result.expires_at,
-        );
         renderProject();
         shareProject(result);
       }
@@ -2274,10 +2310,19 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "back-project":
       await openProject(state.project!.id);
       break;
+    case "project-mail":
+      await projectMailModal();
+      break;
     case "retry-mail":
       await api("/notifications/" + id + "/retry", "POST", {});
-      await notifications();
+      await projectMailModal();
       toast("Notification remise en file.");
+      break;
+    case "email-templates":
+      await emailTemplatesModal();
+      break;
+    case "notify-client":
+      notifyModal(id);
       break;
     case "smtp-settings":
       await smtpModal();
@@ -2415,9 +2460,6 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       break;
     case "finish-review":
       decisionModal();
-      break;
-    case "cancel-review":
-      cancelReviewModal();
       break;
     case "studio-review":
       studioReviewModal();

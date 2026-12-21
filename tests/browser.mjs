@@ -23,6 +23,8 @@ try {
   await a.locator("input[name=password]").fill(adminPassword);
   await a.getByRole("button", { name: "Accéder" }).click();
   await a.getByRole("heading", { name: "Vos projets" }).waitFor();
+  if (await a.locator(".sidebar .nav-btn[data-action=notifications]").count())
+    throw Error("Menu Notifications toujours présent");
   await a.screenshot({
     path: (process.env.TEST_ARTIFACTS || "/tmp") + "/validah-dashboard.png",
   });
@@ -70,6 +72,7 @@ try {
     .getByRole("button", { name: "Ajouter", exact: true })
     .click();
   await reception.waitFor();
+  a.once("dialog", (dialog) => dialog.accept());
   await a
     .getByRole("button", { name: "Régénérer le lien", exact: true })
     .click();
@@ -80,6 +83,7 @@ try {
   await a.getByRole("button", { name: "Fermer", exact: true }).click();
   await a.getByRole("button", { name: "Couper l’accès", exact: true }).click();
   await a.getByText("Accès client coupé", { exact: true }).waitFor();
+  a.once("dialog", (dialog) => dialog.accept());
   await a
     .getByRole("button", { name: "Régénérer le lien", exact: true })
     .click();
@@ -293,15 +297,8 @@ try {
   )
     throw Error("Téléchargement du PDF annoté incorrect");
   await c.reload();
-  await c.getByRole("button", { name: "Annuler mon retour" }).waitFor();
-  if (await c.locator("#commentBody").count())
-    throw Error("Le client peut commenter après son envoi");
-  await c.getByRole("button", { name: "Annuler mon retour" }).click();
-  await c
-    .locator("dialog")
-    .getByRole("button", { name: "Annuler mon retour" })
-    .click();
-  await a.locator("#reviewAlerts").waitFor({ state: "hidden" });
+  if (await c.getByRole("button", { name: "Valider la relecture" }).count())
+    throw Error("Le client peut valider une deuxième fois");
   await c
     .locator(".comment-card")
     .filter({ hasText: "Avis corrigé" })
@@ -313,6 +310,7 @@ try {
     .locator(".comment-card")
     .filter({ hasText: "Avis corrigé après validation" })
     .waitFor();
+  await c.locator("canvas.page-canvas").click({ position: { x: 40, y: 40 } });
   await c.locator("#commentBody").fill("Message à supprimer");
   await c.getByRole("button", { name: "Envoyer", exact: true }).click();
   const disposable = c
@@ -324,9 +322,8 @@ try {
     .getByRole("button", { name: "Supprimer", exact: true })
     .click();
   await disposable.waitFor({ state: "detached" });
-  await c.getByRole("button", { name: "Valider la relecture" }).click();
-  await c.getByRole("button", { name: "Confirmer l’envoi" }).click();
-  await c.getByRole("button", { name: "Annuler mon retour" }).waitFor();
+  if (await c.getByRole("button", { name: "Valider la relecture" }).count())
+    throw Error("Le client peut valider une deuxième fois");
   await a
     .getByRole("button", { name: "1 retour client", exact: true })
     .waitFor();
@@ -339,6 +336,25 @@ try {
     .locator(".comment-card")
     .filter({ hasText: "Avis corrigé après validation" })
     .waitFor();
+  await a.getByRole("button", { name: "E-mail", exact: true }).click();
+  await a.locator("dialog select[name=kind]").selectOption("reminder");
+  await a
+    .locator("dialog")
+    .getByRole("button", { name: "Envoyer", exact: true })
+    .click();
+  await a.getByText("E-mail mis en file d’envoi.", { exact: true }).waitFor();
+  await a.getByRole("button", { name: "Retour au projet" }).click();
+  await a.getByRole("button", { name: "Envois d’e-mails" }).click();
+  await a
+    .locator("dialog")
+    .getByRole("heading", { name: "Envois d’e-mails" })
+    .waitFor();
+  await a.locator("dialog").getByText("Relance ·", { exact: false }).waitFor();
+  await a
+    .locator("dialog")
+    .getByRole("button", { name: "Fermer", exact: true })
+    .click();
+  await a.locator(".doc-row").filter({ hasText: "Plans à réviser" }).click();
   await a.getByRole("button", { name: "Valider et verrouiller" }).click();
   await a
     .locator("dialog textarea[name=note]")
@@ -354,12 +370,11 @@ try {
     .waitFor();
   if (await c.locator("#commentBody").count())
     throw Error("Le client peut encore commenter après verrouillage");
-  if (await c.getByRole("button", { name: "Annuler mon retour" }).count())
-    throw Error("Le client peut annuler son retour après verrouillage");
+  if (await c.getByRole("button", { name: "Valider la relecture" }).count())
+    throw Error("Le client peut valider après verrouillage");
   await a.getByRole("button", { name: "Déverrouiller" }).click();
   await a.getByRole("button", { name: "Valider et verrouiller" }).waitFor();
   await c.reload();
-  await c.locator("#commentBody").waitFor();
   await c
     .locator(".comment-card")
     .filter({ hasText: "Avis corrigé" })
@@ -391,6 +406,12 @@ try {
       .isDisabled())
   )
     throw Error("Mise à jour déjà demandée devrait rester désactivée");
+  await a.getByRole("button", { name: "Modèles d’e-mails" }).click();
+  await a
+    .locator("dialog input[name=reminder_subject]")
+    .fill("Rappel navigateur {document}");
+  await a.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await a.getByText("Modèles enregistrés.", { exact: true }).waitFor();
   await a.getByRole("button", { name: "Configurer SMTP" }).click();
   await a.getByRole("button", { name: "Annuler", exact: true }).click();
   await a
@@ -453,7 +474,7 @@ try {
     throw Error("Le projet supprimé reste visible");
   console.log("Changement administrateur dans le navigateur : OK");
   console.log(
-    "Tests navigateur : OK (connexion admin/client, création projet, régénération du lien, upload, verrouillage, PDF multipage, marqueur, demande de modifications et nouvelle validation, masquage des phases traitées)",
+    "Tests navigateur : OK (connexion admin/client, création projet, régénération du lien, upload, verrouillage, PDF multipage, marqueur, confirmation unique et commentaires après validation, masquage des phases traitées)",
   );
 } finally {
   await browser.close();

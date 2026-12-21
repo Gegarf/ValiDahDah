@@ -73,6 +73,8 @@ if [[ "$*" == *"/proc/12345/exe"* ]]; then echo "$(/usr/bin/readlink "$MOCK_DIR/
 EOT
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*
+bash "$tmp/maintenance.sh"
+[[ ! -e "$tmp/control/status.json" ]]
 touch "$tmp/data/update-check-request"; bash "$tmp/maintenance.sh"
 grep -q '"status": "available"' "$tmp/control/status.json"
 [[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.5.0 ]]
