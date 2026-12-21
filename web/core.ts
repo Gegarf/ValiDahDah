@@ -220,6 +220,7 @@ function pill(status: string) {
     sent: "Envoyé",
     pending: "En attente",
     failed: "Échec",
+    cancelled: "Annulé",
   };
   return (
     '<span class="pill ' +

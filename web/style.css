@@ -111,7 +111,6 @@ dialog{border-radius:2px;border-color:#e6ded5;box-shadow:0 20px 80px #02020222}d
 @media(max-width:560px){#reviewAlerts{left:10px;bottom:10px;max-width:calc(100vw - 20px)}}
 
 .form details summary{cursor:pointer}.form details[open] summary{margin-bottom:8px}@media(max-width:560px){}
-.general-comment{flex:none;max-height:30%;overflow:auto;padding:12px 12px 0;border-bottom:1px solid var(--line)}
 /* Téléversement et filtres de projets. */
 .upload-zone{border:1px dashed var(--line);background:#faf9f5;padding:16px;cursor:pointer;transition:background .15s}
 .upload-zone.dragging{background:#fff4d6;border-color:#a1732c}

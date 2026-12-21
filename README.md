@@ -4,7 +4,7 @@
 
 **Portail privé de relecture et de validation PDF**
 
-![Version](https://img.shields.io/badge/version-0.8.4-54714a)
+![Version](https://img.shields.io/badge/version-0.8.5-54714a)
 ![Plateforme](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-555)
 ![Architecture](https://img.shields.io/badge/Go%20%2B%20SQLite-autonome-008c95)
 
@@ -18,7 +18,7 @@
 | --- | --- |
 | Créer un projet avec l’e-mail du client | Ouvrir un lien privé réutilisable |
 | Ajouter des phases puis des PDF de 50 Mo maximum | Lire, annoter et commenter |
-| Envoyer un e-mail ou une relance | Valider le document une seule fois |
+| Envoyer un e-mail ou une relance avant validation | Valider le document une seule fois |
 | Consulter les retours et répondre | Consulter les échanges en lecture seule |
 | Exporter les PDF annotés et supprimer les documents | Télécharger les PDF annotés |
 
@@ -56,7 +56,7 @@ Relancez l’installateur pour modifier le port, l’URL publique ou la rétenti
 
 Dans **Paramètres > Mises à jour**, recherchez une version stable puis demandez son installation. Le superviseur vérifie les sommes de contrôle, sauvegarde les données et teste le nouveau binaire.
 
-La version 0.8.4 utilise le schéma SQLite 11. Pour une première installation, utilisez un dossier de données neuf. Les bases incompatibles sont refusées sans modification.
+La version 0.8.5 utilise le schéma SQLite 11. Pour une première installation, utilisez un dossier de données neuf. Les bases incompatibles sont refusées sans modification.
 
 Les copies techniques comprennent SQLite et les PDF référencés. Elles excluent la configuration serveur, le secret SMTP et la clé privée de partage. La restauration sur le serveur conserve ces secrets. Pour restaurer une copie vérifiée :
 

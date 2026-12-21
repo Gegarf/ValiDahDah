@@ -49,7 +49,6 @@ import {
   renderPins,
   selectComment,
   setZoom,
-  studioReviewModal,
   unsent,
   updateCommentDivider,
 } from "./viewer";
@@ -338,7 +337,7 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       el.disabled = true;
       $("#commentBody").disabled = true;
       const reviewButton = document.querySelector<HTMLButtonElement>(
-        '[data-action="finish-review"], [data-action="studio-review"]',
+        '[data-action="finish-review"]',
       );
       if (reviewButton) reviewButton.disabled = true;
       try {
@@ -378,9 +377,6 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       break;
     case "finish-review":
       decisionModal();
-      break;
-    case "studio-review":
-      studioReviewModal();
       break;
   }
 }

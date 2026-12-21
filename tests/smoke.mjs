@@ -399,12 +399,31 @@ async function run() {
     409,
   );
   await guest.call(commentPath, "PATCH", { body: "Cloison corrigée" });
+  assert.deepEqual(
+    await admin.call("/projects/" + p.id + "/notifications"),
+    [],
+  );
+  for (const kind of ["document", "reminder"])
+    await admin.call("/documents/" + d.id + "/notify", "POST", { kind });
   let edited = await guest.call("/documents/" + d.id);
   await guest.call(submit, "POST", {
     status: "submitted",
     version: edited.version,
   });
   const afterApproval = await guest.call("/documents/" + d.id);
+  for (const kind of ["document", "reminder"])
+    await admin.call("/documents/" + d.id + "/notify", "POST", { kind }, 409);
+  await admin.call(
+    "/documents/" + d.id + "/email-preview",
+    "GET",
+    undefined,
+    409,
+  );
+  const cancelled = await admin.call("/projects/" + p.id + "/notifications");
+  assert.deepEqual(
+    cancelled.map((x) => x.status),
+    ["cancelled", "cancelled"],
+  );
   await guest.call("/reviews/pending", "GET", undefined, 403);
   const pendingReturn = (await admin.call("/reviews/pending")).find(
     (r) => r.document_id === d.id,
@@ -434,7 +453,6 @@ async function run() {
   await admin.call("/documents/" + d.id + "/comments", "POST", {
     body: "Retour en préparation",
   });
-  const revised = await guest.call("/documents/" + d.id);
   const updated = await guest.call("/documents/" + d.id);
   assert.equal(
     (await admin.call("/reviews/pending")).find((r) => r.document_id === d.id)
@@ -568,8 +586,11 @@ async function run() {
     401,
   );
   await other.call("/documents/" + d.id + "/annotated", "GET", undefined, 404);
-  let n = await admin.call("/projects/" + p.id + "/notifications");
-  assert.equal(n.length, 0);
+  const n = await admin.call("/projects/" + p.id + "/notifications");
+  assert.deepEqual(
+    n.map((x) => x.kind),
+    ["reminder", "document"],
+  );
   await guest.call(
     "/documents/" + d.id + "/notify",
     "POST",
@@ -585,16 +606,11 @@ async function run() {
     (await admin.call("/settings/email-templates")).reminder_subject,
     "Rappel {document}",
   );
-  await admin.call("/documents/" + revised.id + "/notify", "POST", {
-    kind: "document",
-  });
-  await admin.call("/documents/" + revised.id + "/notify", "POST", {
-    kind: "reminder",
-  });
-  n = await admin.call("/projects/" + p.id + "/notifications");
-  assert.deepEqual(
-    n.map((x) => x.kind),
-    ["reminder", "document"],
+  await admin.call(
+    "/documents/" + d.id + "/notify",
+    "POST",
+    { kind: "reminder" },
+    409,
   );
   assert.deepEqual(
     await admin.call("/projects/" + otherP.id + "/notifications"),

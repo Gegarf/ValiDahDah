@@ -136,6 +136,9 @@ func (a *App) registerSettings(m *http.ServeMux) {
 		}
 		return transact(a.db, func(q Store) any {
 			d := docAccess(q, s, id)
+			if num(d["locked"]) != 0 {
+				fail(409, "La relecture de ce PDF est terminée.")
+			}
 			p := one(q, "SELECT email,access_enabled FROM projects WHERE id=?", d["project_id"])
 			if num(p["access_enabled"]) == 0 {
 				fail(409, "L’accès client est coupé.")
@@ -146,7 +149,9 @@ func (a *App) registerSettings(m *http.ServeMux) {
 	})
 	a.route(m, "GET /api/documents/{id}/email-preview", func(w http.ResponseWriter, r *http.Request) any {
 		s, id := a.admin(r, false), pathID(r)
-		docAccess(a.db, s, id)
+		if num(docAccess(a.db, s, id)["locked"]) != 0 {
+			fail(409, "La relecture de ce PDF est terminée.")
+		}
 		n := one(a.db, "SELECT d.name AS doc,p.name AS project,p.email FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=?", id)
 		kind := r.URL.Query().Get("kind")
 		if kind == "" {

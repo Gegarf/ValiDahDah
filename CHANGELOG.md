@@ -1,5 +1,11 @@
 # Historique
 
+## 0.8.5 — Chronologie et actions de relecture
+
+- Envois d’e-mails désactivés pour les PDF dont la relecture est terminée, avec annulation des envois encore en attente.
+- Bouton de validation du studio déplacé dans le bloc Relecture, avec le même style que côté client.
+- Commentaire général client intégré à la chronologie de la discussion selon sa date de dernière modification ou de création.
+
 ## 0.8.4 — Reprise de la lecture
 
 - Mémorisation locale de la dernière page consultée et du niveau de zoom pour chaque PDF, côté studio et client.

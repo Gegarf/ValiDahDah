@@ -58,7 +58,7 @@ func (a *App) mailTick() {
 		if attempts >= 5 {
 			status = "failed"
 		}
-		run(a.db, "UPDATE notifications SET status=?,attempts=?,last_error=?,next_attempt=? WHERE id=?", status, attempts, "Échec SMTP (vérifier les paramètres et le serveur)", unix()+attempts*300, n["id"])
+		run(a.db, "UPDATE notifications SET status=?,attempts=?,last_error=?,next_attempt=? WHERE id=? AND status='pending'", status, attempts, "Échec SMTP (vérifier les paramètres et le serveur)", unix()+attempts*300, n["id"])
 		log.Print("Envoi SMTP échoué (paramètres ou connexion à vérifier)")
 	}
 }
@@ -69,7 +69,7 @@ func (a *App) nextNotification() Row {
 	return transact(a.db, func(q Store) any {
 		n := first(q, `SELECT n.id,n.project_id,n.email,n.attempts,n.document_id,n.kind,p.name AS project,d.name AS doc
 		 FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id
-		 WHERE n.status='pending' AND n.next_attempt<=? AND p.access_enabled=1 AND n.email=p.email ORDER BY n.id LIMIT 1`, unix())
+		 WHERE n.status='pending' AND n.next_attempt<=? AND p.access_enabled=1 AND n.email=p.email AND NOT `+reviewLockedSQL+` ORDER BY n.id LIMIT 1`, unix())
 		if n == nil {
 			return Row(nil)
 		}

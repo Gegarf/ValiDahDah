@@ -143,6 +143,7 @@ try {
     .click();
   await a.locator("canvas.page-canvas").waitFor();
   await a
+    .locator(".decision-box")
     .getByRole("button", { name: "Valider et verrouiller", exact: true })
     .click();
   await a
@@ -208,7 +209,17 @@ try {
     .locator("#mailPreview strong")
     .filter({ hasText: "Rappel Détail A" })
     .waitFor();
-  await a.getByRole("button", { name: "Annuler", exact: true }).click();
+  await a
+    .locator("dialog")
+    .getByRole("button", { name: "Envoyer", exact: true })
+    .click();
+  await a.getByText("E-mail mis en file d’envoi.", { exact: true }).waitFor();
+  await a.getByRole("button", { name: "Envois d’e-mails" }).click();
+  await a.locator("dialog").getByText("Relance ·", { exact: false }).waitFor();
+  await a
+    .locator("dialog")
+    .getByRole("button", { name: "Fermer", exact: true })
+    .click();
   await a.getByRole("link", { name: "Retour à l’accueil" }).click();
   await a.locator("#projectFilter").selectOption("client");
   await a.locator(".proj").filter({ hasText: "Projet navigateur" }).waitFor();
@@ -367,6 +378,22 @@ try {
   await c.locator("#commentBody").fill("Avis sur le dossier");
   await c.getByRole("button", { name: "Envoyer", exact: true }).click();
   await c.getByText("Avis sur le dossier", { exact: true }).waitFor();
+  const timeline = c.locator(".comment-list .comment-card p");
+  if ((await timeline.last().innerText()) !== "Avis sur le dossier")
+    throw Error("Commentaire général hors de la chronologie");
+  await c.locator("canvas").click({ position: { x: 150, y: 120 } });
+  await c
+    .locator("#commentBody")
+    .fill("Une remarque postérieure à l’avis général.");
+  await c.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await c
+    .getByText("Une remarque postérieure à l’avis général.", { exact: true })
+    .waitFor();
+  if (
+    (await timeline.last().innerText()) !==
+    "Une remarque postérieure à l’avis général."
+  )
+    throw Error("Ordre de la discussion incorrect");
   await c.screenshot({
     path: (process.env.TEST_ARTIFACTS || "/tmp") + "/validah-viewer.png",
   });
@@ -411,6 +438,9 @@ try {
   await general.getByRole("button", { name: "Modifier" }).click();
   await c.locator("#commentBody").fill("Avis corrigé");
   await c.getByRole("button", { name: "Enregistrer" }).click();
+  await c.getByText("Avis corrigé", { exact: true }).waitFor();
+  if ((await timeline.last().innerText()) !== "Avis corrigé")
+    throw Error("Le commentaire général modifié ne suit pas la chronologie");
   await c.getByRole("button", { name: "Valider la relecture" }).click();
   await c.getByRole("button", { name: "Valider définitivement" }).click();
   await c
@@ -452,25 +482,30 @@ try {
   if (await a.getByRole("button", { name: "E-mail", exact: true }).count())
     throw Error("Le lecteur contient encore un bouton E-mail");
   await a.getByRole("button", { name: "Retour au projet" }).click();
-  await target.getByRole("button", { name: "E-mail", exact: true }).click();
-  await a.locator("dialog select[name=kind]").selectOption("reminder");
-  await a
-    .locator("dialog")
-    .getByRole("button", { name: "Envoyer", exact: true })
-    .click();
-  await a.getByText("E-mail mis en file d’envoi.", { exact: true }).waitFor();
+  if (
+    !(await target
+      .getByRole("button", { name: "E-mail", exact: true })
+      .isDisabled())
+  )
+    throw Error("Envoi d’e-mail encore possible après validation client");
   await a.getByRole("button", { name: "Envois d’e-mails" }).click();
   await a
     .locator("dialog")
     .getByRole("heading", { name: "Envois d’e-mails" })
     .waitFor();
-  await a.locator("dialog").getByText("Relance ·", { exact: false }).waitFor();
+  await a
+    .locator("dialog")
+    .getByText("Nouveau PDF ·", { exact: false })
+    .waitFor();
   await a
     .locator("dialog")
     .getByRole("button", { name: "Fermer", exact: true })
     .click();
   await a.locator(".doc-row").filter({ hasText: "Plans à réviser" }).click();
-  await a.getByRole("button", { name: "Valider le retour client" }).click();
+  await a
+    .locator(".decision-box")
+    .getByRole("button", { name: "Valider le retour client" })
+    .click();
   await a
     .locator("dialog textarea[name=note]")
     .fill("Vos remarques sont prises en compte, nous préparons la V2.");

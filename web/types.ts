@@ -86,7 +86,7 @@ export interface Notification {
   project_name: string;
   document_name: string;
   email: string;
-  status: "sent" | "pending" | "failed";
+  status: "sent" | "pending" | "failed" | "cancelled";
   last_error: string;
   created_at: string;
   attempts: number;

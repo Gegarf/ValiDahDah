@@ -346,6 +346,7 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) any {
 		}
 		run(q, "INSERT INTO decisions(document_id,status,author,role,created_at,note) VALUES(?,?,?,?,?,?)", d, status, s.Name, s.Role, now(), note)
 		run(q, "UPDATE documents SET locked=1,review_version=review_version+1 WHERE id=?", d)
+		run(q, "UPDATE notifications SET status='cancelled',last_error='' WHERE document_id=? AND status='pending'", d)
 		action := "Relecture envoyée"
 		if status == "acknowledged" {
 			action = "Retour administrateur et verrouillage"

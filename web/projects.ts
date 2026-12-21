@@ -414,7 +414,12 @@ function phaseHTML(f: Phase) {
                     "E-mail",
                     "mail",
                     "small",
-                    'data-id="' + d.id + '"',
+                    'data-id="' +
+                      d.id +
+                      '"' +
+                      (d.locked
+                        ? ' disabled title="La relecture est terminée"'
+                        : ""),
                   )
                 : "") +
               (isAdmin()

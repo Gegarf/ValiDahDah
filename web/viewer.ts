@@ -238,7 +238,7 @@ function renderViewer() {
     btn("zoom-out", "", "minus", "icon", 'aria-label="Zoom arrière"') +
     '<small id="zoomVal" class="zoom-text">' +
     Math.round(state.zoom * 100) +
-    ' %</small>' +
+    " %</small>" +
     btn("zoom-in", "", "plus", "icon", 'aria-label="Zoom avant"') +
     btn(
       "fit",
@@ -472,7 +472,6 @@ function renderComments() {
   if (!pane) return;
   const d = state.doc!;
   const oldText = $("#commentBody")?.value || "";
-  const submitted = d.decisions[0]?.status === "submitted";
   const oldList = $(".comment-list");
   const oldScroll = oldList?.scrollTop || 0;
   const atBottom =
@@ -485,8 +484,7 @@ function renderComments() {
       (state.filter === "page" && c.page === state.page),
   );
   const entries = comments.map((c) => ({
-    date: c.created_at,
-    pinned: c === general,
+    date: c === general ? c.edited_at || c.created_at : c.created_at,
     html:
       '<div class="comment-card ' +
       (state.selected === c.id ? "active" : "") +
@@ -532,7 +530,6 @@ function renderComments() {
     for (const decision of d.decisions) {
       entries.push({
         date: decision.created_at,
-        pinned: false,
         html:
           '<div class="conversation-decision"><div class="spread"><strong>' +
           es(decision.author) +
@@ -547,8 +544,6 @@ function renderComments() {
     }
   }
   entries.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
-  const pinned = entries.filter((e) => e.pinned);
-  const discussion = entries.filter((e) => !e.pinned);
   pane.innerHTML =
     '<div class="comment-head"><div class="spread"><h2>Discussion <span class="muted" style="font-size:13px;font-weight:400">' +
     d.comments.length +
@@ -570,14 +565,9 @@ function renderComments() {
       )
       .join("") +
     "</div></div>" +
-    (pinned.length
-      ? '<div class="general-comment">' +
-        pinned.map((e) => e.html).join("") +
-        "</div>"
-      : "") +
     '<div class="comment-list">' +
-    (discussion.length
-      ? discussion.map((e) => e.html).join("")
+    (entries.length
+      ? entries.map((e) => e.html).join("")
       : '<div class="comment-empty">' +
         icon("message") +
         "<strong>Aucun échange dans cette discussion</strong><span>" +
@@ -610,20 +600,13 @@ function renderComments() {
         '</div><textarea id="commentBody" maxlength="6000" placeholder="Écrivez votre commentaire…" aria-label="Votre commentaire">' +
         es(oldText) +
         '</textarea><div class="spread">' +
-        (isAdmin()
-          ? btn(
-              "studio-review",
-              submitted ? "Valider le retour client" : "Valider et verrouiller",
-              "check",
-              "small",
-            )
-          : "<small>" +
-            (state.draft?.page
-              ? "Repère sur le PDF"
-              : isAdmin()
-                ? "Discussion avec le client"
-                : "Discussion avec " + es(studioName) + "") +
-            "</small>") +
+        "<small>" +
+        (state.draft?.page
+          ? "Repère sur le PDF"
+          : isAdmin()
+            ? "Discussion avec le client"
+            : "Discussion avec " + es(studioName)) +
+        "</small>" +
         btn(
           "send-comment",
           "",
@@ -692,15 +675,23 @@ function decisionPanel(d: Doc) {
     '<div class="decision-box"><div class="spread"><strong>Relecture</strong>' +
     pill(last?.status || "review") +
     "</div>";
-  if (!isAdmin()) {
-    html += previewing()
-      ? '<div class="info">Aperçu client en lecture seule.</div>'
-      : d.locked
-        ? '<div class="info">Les commentaires sont verrouillés.</div>'
-        : '<div class="row">' +
-          btn("finish-review", "Valider la relecture", "check", "primary") +
-          "</div>";
-  }
+  if (previewing())
+    html += '<div class="info">Aperçu client en lecture seule.</div>';
+  else if (canWrite())
+    html +=
+      '<div class="row">' +
+      btn(
+        "finish-review",
+        isAdmin()
+          ? last?.status === "submitted"
+            ? "Valider le retour client"
+            : "Valider et verrouiller"
+          : "Valider la relecture",
+        "check",
+        "primary",
+      ) +
+      "</div>";
+  else html += '<div class="info">Les commentaires sont verrouillés.</div>';
   if (!state.draft && !unsent())
     html +=
       '<div class="row"><a class="btn small" href="' +
@@ -712,62 +703,46 @@ function decisionPanel(d: Doc) {
 }
 
 function decisionModal() {
-  const d = state.doc!;
-  if (!canWrite()) return;
-  if (unsent() || state.draft) {
-    toast("Envoyez ou annulez le commentaire en cours.");
-    return;
-  }
-  modal(
-    "Valider le document",
-    form(
-      '<div class="validation-warning">Cette validation est définitive. Vos commentaires seront verrouillés.</div>',
-      "Valider définitivement",
-    ),
-    async () => {
-      await api("/documents/" + d.id + "/decisions", "POST", {
-        status: "submitted",
-        version: d.version,
-      });
-      dialog.close();
-      await reloadDoc(true);
-      toast("Validation enregistrée.");
-    },
-  );
-}
-
-function studioReviewModal() {
   if (!canWrite()) return;
   if (unsent() || state.draft) {
     toast("Envoyez ou annulez le commentaire en cours.");
     return;
   }
   const d = state.doc!;
+  const admin = isAdmin();
   const submitted = d.decisions[0]?.status === "submitted";
   modal(
-    submitted ? "Valider le retour client" : "Valider et verrouiller",
+    admin
+      ? submitted
+        ? "Valider le retour client"
+        : "Valider et verrouiller"
+      : "Valider le document",
     form(
-      "<p><strong>" +
-        es(d.name) +
-        "</strong></p>" +
-        textarea("note", "Réponse globale au client (facultative)") +
-        '<div class="info">Le retour apparaîtra dans la discussion. Les commentaires seront verrouillés pour les deux parties.</div>',
-      submitted ? "Valider définitivement" : "Envoyer et verrouiller",
+      admin
+        ? "<p><strong>" +
+            es(d.name) +
+            "</strong></p>" +
+            textarea("note", "Réponse globale au client (facultative)") +
+            '<div class="info">Le retour apparaîtra dans la discussion. Les commentaires seront verrouillés pour les deux parties.</div>'
+        : '<div class="validation-warning">Cette validation est définitive. Vos commentaires seront verrouillés.</div>',
+      admin && !submitted ? "Envoyer et verrouiller" : "Valider définitivement",
     ),
     async (data) => {
       await api("/documents/" + d.id + "/decisions", "POST", {
-        status: "acknowledged",
-        note: data.get("note"),
+        status: admin ? "acknowledged" : "submitted",
+        ...(admin ? { note: data.get("note") } : {}),
         version: d.version,
       });
       dialog.close();
       await reloadDoc(true);
       toast(
-        submitted
-          ? "Retour client validé."
-          : "Retour enregistré. Relecture verrouillée.",
+        !admin
+          ? "Validation enregistrée."
+          : submitted
+            ? "Retour client validé."
+            : "Retour enregistré. Relecture verrouillée.",
       );
-      void refreshReviewAlerts();
+      if (admin) void refreshReviewAlerts();
     },
   );
 }
@@ -820,7 +795,6 @@ export {
   renderPins,
   selectComment,
   setZoom,
-  studioReviewModal,
   unsent,
   updateCommentDivider,
 };
