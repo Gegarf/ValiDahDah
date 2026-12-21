@@ -55,5 +55,5 @@ if ! systemctl start validahdah-go.service || ! curl -fsS --noproxy '*' --retry 
  echo "Service indisponible ; consultez journalctl -u validahdah-go.service."; exit 1
 fi
 echo "Installation opérationnelle (port $port)."
-if (( ! existing )); then echo "Première connexion : ValiDahDah!! (choisissez ensuite votre mot de passe)."; fi
+if (( ! existing )); then echo "Première visite : choisissez votre mot de passe administrateur depuis le portail, dès sa mise en ligne."; fi
 echo "État : $CONTROL/status.json ; journaux : journalctl -u validahdah-go-maintenance.service"

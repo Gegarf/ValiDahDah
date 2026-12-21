@@ -12,7 +12,7 @@ chmod +x validahdah-linux-amd64 &&
 ./validahdah-linux-amd64
 ```
 
-Sur ARM64, remplacez `amd64` par `arm64`. Ouvrez **http://localhost:8088**. Le mot de passe initial est `ValiDahDah!!`. À la première connexion, choisissez un mot de passe personnel (12 caractères minimum). Les PDF et la base sont enregistrés dans `data/`. Pour personnaliser l'écoute ou le dossier de données, copiez `.env.example` en `.env`.
+Sur ARM64, remplacez `amd64` par `arm64`. Ouvrez **http://localhost:8088**. À la première visite, choisissez et confirmez votre mot de passe administrateur (12 caractères minimum). Les PDF et la base sont enregistrés dans `data/`. Pour personnaliser l'écoute ou le dossier de données, copiez `.env.example` en `.env`.
 
 ## Installation sur un serveur Linux
 
@@ -32,17 +32,9 @@ sudo bash deploy/install.sh
 
 L'installateur télécharge la dernière version stable, vérifie SHA-256, crée le service et démarre le portail sur `127.0.0.1:8088`. Le port peut être personnalisé avec `sudo bash deploy/install.sh Gegarf/ValiDahDah 8089`.
 
-Depuis votre ordinateur, ouvrez un tunnel SSH :
-
-```bash
-ssh -L 8088:127.0.0.1:8088 utilisateur@serveur
-```
-
-Ouvrez http://localhost:8088, connectez-vous avec `ValiDahDah!!`, puis choisissez votre nouveau mot de passe. Cette étape est obligatoire avant toute exposition publique. Relancer l’installateur conserve le mot de passe et les données d’une installation actuelle.
-
 ### Accès public HTTPS
 
-Après le changement de mot de passe, modifiez `/etc/validahdah-go/app.env` avec `sudoedit` :
+Modifiez `/etc/validahdah-go/app.env` avec `sudoedit` :
 
 ```dotenv
 PUBLIC_URL=https://vali.dahdahstudio.com
@@ -50,6 +42,8 @@ SECURE_COOKIE=1
 ```
 
 Redémarrez avec `sudo systemctl restart validahdah-go`. Configurez DNS et le proxy inverse HTTPS vers `http://127.0.0.1:8088`. Autorisez les uploads d'au moins 105 Mio et masquez les secrets des chemins `/r/` dans les journaux du proxy. Le portail reste indépendant de WordPress.
+
+Ouvrez directement **https://vali.dahdahstudio.com** et choisissez puis confirmez votre mot de passe administrateur. Le formulaire est disponible jusqu'à la première initialisation réussie. Effectuez cette opération dès la mise en ligne, car le premier visiteur qui valide le formulaire devient administrateur. Vous pouvez aussi définir facultativement `ADMIN_PASSWORD` avant le tout premier démarrage. Relancer l’installateur conserve le mot de passe et les données d’une installation actuelle.
 
 ### Mises à jour
 
@@ -74,7 +68,7 @@ Dans **Paramètres > Mises à jour**, cliquez sur **Rechercher une mise à jour*
 
 État du service : `sudo systemctl status validahdah-go`. Journal de maintenance : `sudo journalctl -u validahdah-go-maintenance.service`.
 
-Les copies techniques sont vérifiées par restauration isolée et conservées selon `KEEP_BACKUP_DAYS`. Elles excluent les secrets SMTP et la configuration serveur. Une restauration réelle se réalise service arrêté vers un dossier vide, après vérification de l'archive. Le schéma SQLite initial de cette version exige un dossier de données neuf pour démarrer depuis un prototype. Les bases incompatibles sont refusées sans modification.
+Les copies techniques sont vérifiées par restauration isolée et conservées selon `KEEP_BACKUP_DAYS`. Elles excluent les secrets SMTP et la configuration serveur. Une restauration réelle se réalise service arrêté vers un dossier vide, après vérification de l'archive. La version actuelle utilise le schéma SQLite initial 9. Utilisez un dossier de données neuf pour une première installation. Les bases incompatibles sont refusées sans modification.
 
 Si le mot de passe est perdu, arrêtez le service et utilisez la commande de récupération hors ligne `reset-admin` :
 

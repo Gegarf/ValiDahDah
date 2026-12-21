@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -21,7 +22,7 @@ func TestInitialSchemaAndRejectOldDatabase(t *testing.T) {
 	old := openDB(path)
 	run(old, "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 	run(old, "INSERT INTO settings VALUES('test','ancienne donnée')")
-	run(old, "PRAGMA user_version=7")
+	run(old, fmt.Sprintf("PRAGMA user_version=%d", schemaVersion-1))
 	old.Close()
 	refused := func() (refused bool) {
 		defer func() { refused = recover() != nil }()
@@ -38,8 +39,8 @@ func TestInitialSchemaAndRejectOldDatabase(t *testing.T) {
 	}
 }
 
-func TestInitialPasswordRequiresChange(t *testing.T) {
-	cfg := Config{DataDir: t.TempDir()}
+func TestInitialPasswordSetup(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir(), Host: "0.0.0.0", PublicURL: "https://portal.example.com", SecureCookie: true}
 	db := initDB(cfg)
 	defer db.Close()
 	a := &App{cfg: cfg, db: db}
@@ -53,6 +54,7 @@ func TestInitialPasswordRequiresChange(t *testing.T) {
 			r.AddCookie(cookie)
 		}
 		r.Header.Set("X-CSRF-Token", csrf)
+		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != status {
@@ -69,17 +71,31 @@ func TestInitialPasswordRequiresChange(t *testing.T) {
 		}
 		return result
 	}
-	session := request("POST", "/api/login", `{"password":"ValiDahDah!!"}`, 200)
+	if request("GET", "/api/setup", "", 200)["required"] != true {
+		t.Fatal("initialisation indisponible")
+	}
+	request("GET", "/api/projects", "", 401)
+	request("POST", "/api/login", `{"password":"Nouveau-Secret-2026"}`, 409)
+	crossOrigin := httptest.NewRequest("POST", "/api/setup", strings.NewReader(`{"password":"Autre-Secret-2026","confirm_password":"Autre-Secret-2026"}`))
+	crossOrigin.Header.Set("Content-Type", "application/json")
+	crossOrigin.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, crossOrigin)
+	if w.Code != 403 {
+		t.Fatal("initialisation depuis une origine tierce acceptée")
+	}
+	request("POST", "/api/setup", `{"password":"Nouveau-Secret-2026","confirm_password":"different"}`, 400)
+	request("POST", "/api/setup", `{"password":"court","confirm_password":"court"}`, 400)
+	session := request("POST", "/api/setup", `{"password":"Nouveau-Secret-2026","confirm_password":"Nouveau-Secret-2026"}`, 200)
 	csrf = str(session["csrf"])
-	if session["must_change_password"] != true {
-		t.Fatal("première connexion sans changement obligatoire")
+	if cookie == nil || !cookie.Secure || !cookie.HttpOnly || session["role"] != "admin" {
+		t.Fatal("session administrateur incorrecte")
 	}
-	request("GET", "/api/projects", "", 403)
-	request("POST", "/api/admin/password", `{"current_password":"ValiDahDah!!","password":"Nouveau-Secret-2026","confirm_password":"Nouveau-Secret-2026"}`, 200)
-	request("POST", "/api/login", `{"password":"ValiDahDah!!"}`, 401)
-	session = request("POST", "/api/login", `{"password":"Nouveau-Secret-2026"}`, 200)
-	if session["must_change_password"] != false {
-		t.Fatal("changement exigé après configuration")
+	if request("GET", "/api/setup", "", 200)["required"] != false {
+		t.Fatal("initialisation encore disponible")
 	}
+	request("POST", "/api/setup", `{"password":"Autre-Secret-2026","confirm_password":"Autre-Secret-2026"}`, 409)
 	request("GET", "/api/session", "", 200)
+	request("POST", "/api/login", `{"password":"Autre-Secret-2026"}`, 401)
+	request("POST", "/api/login", `{"password":"Nouveau-Secret-2026"}`, 200)
 }

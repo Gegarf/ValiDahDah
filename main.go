@@ -107,6 +107,10 @@ func (a *App) handler() http.Handler {
 		fmt.Fprint(w, "ok")
 	})
 	a.route(m, "POST /api/login", a.login)
+	a.route(m, "GET /api/setup", func(w http.ResponseWriter, r *http.Request) any {
+		return Row{"required": a.setupRequired()}
+	})
+	a.route(m, "POST /api/setup", a.setupAdmin)
 	a.route(m, "POST /api/logout", a.logout)
 	a.route(m, "GET /api/session", func(w http.ResponseWriter, r *http.Request) any { return a.auth(r, false).public() })
 	a.registerProjects(m)

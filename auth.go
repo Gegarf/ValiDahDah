@@ -13,11 +13,10 @@ import (
 type Session struct {
 	Role, Name, CSRF, TokenHash string
 	ProjectID                   any
-	MustChangePassword          bool
 }
 
 func (s Session) public() Row {
-	return Row{"role": s.Role, "name": s.Name, "csrf": s.CSRF, "project_id": s.ProjectID, "must_change_password": s.MustChangePassword}
+	return Row{"role": s.Role, "name": s.Name, "csrf": s.CSRF, "project_id": s.ProjectID}
 }
 func (a *App) auth(r *http.Request, write bool) Session {
 	cookie, err := r.Cookie("vali_session")
@@ -32,12 +31,6 @@ func (a *App) auth(r *http.Request, write bool) Session {
 	s := Session{Role: str(row["role"]), Name: str(row["name"]), CSRF: str(row["csrf"]), ProjectID: row["project_id"], TokenHash: h}
 	if write && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(s.CSRF)) != 1 {
 		forbidden()
-	}
-	if s.Role == "admin" && first(a.db, "SELECT 1 FROM settings WHERE key='admin_setup_required'") != nil {
-		s.MustChangePassword = true
-		if r.URL.Path != "/api/session" && r.URL.Path != "/api/admin/password" && r.URL.Path != "/api/logout" {
-			fail(403, "Changez le mot de passe initial.")
-		}
 	}
 	return s
 }
@@ -130,11 +123,48 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) any {
 	throttle(a.db, "ip:"+ip, 60)
 	throttle(a.db, "admin", 15)
 	h := one(a.db, "SELECT value FROM settings WHERE key='admin_hash'")
+	if str(h["value"]) == "" {
+		fail(409, "Initialisez le mot de passe administrateur.")
+	}
 	if !verifyPassword(b["password"], str(h["value"])) {
 		fail(401, "Mot de passe incorrect.")
 	}
 	run(a.db, "DELETE FROM login_attempts WHERE bucket='admin'")
-	return a.issueSession(w, r, Session{Role: "admin", Name: "DahDah Studio", MustChangePassword: first(a.db, "SELECT 1 FROM settings WHERE key='admin_setup_required'") != nil}, unix()+604800).public()
+	return a.issueSession(w, r, Session{Role: "admin", Name: "DahDah Studio"}, unix()+604800).public()
+}
+
+func (a *App) setupRequired() bool {
+	return str(one(a.db, "SELECT value FROM settings WHERE key='admin_hash'")["value"]) == ""
+}
+
+func (a *App) setupAdmin(w http.ResponseWriter, r *http.Request) any {
+	if !a.setupRequired() {
+		fail(409, "Le compte administrateur est déjà configuré.")
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		forbidden()
+	}
+	// A browser on another origin must preflight a JSON request.
+	// No cross-origin requests are authorized by this endpoint.
+	if r.Header.Get("Content-Type") != "application/json" {
+		fail(415, "Requête JSON requise.")
+	}
+	b := body(w, r)
+	p := confirmedPassword(b)
+	replacement := hashPassword(p)
+	transact(a.db, func(q Store) any {
+		// The conditional update also prevents a second process claiming the account.
+		result, err := q.Exec("UPDATE settings SET value=? WHERE key='admin_hash' AND value=''", replacement)
+		must(err)
+		n, err := result.RowsAffected()
+		must(err)
+		if n != 1 {
+			fail(409, "Le compte administrateur est déjà configuré.")
+		}
+		audit(q, nil, "DahDah Studio", "Mot de passe administrateur initialisé", "")
+		return nil
+	})
+	return a.issueSession(w, r, Session{Role: "admin", Name: "DahDah Studio"}, unix()+604800).public()
 }
 
 func (a *App) logout(w http.ResponseWriter, r *http.Request) any {
@@ -184,7 +214,6 @@ func (a *App) redeemClientLink(w http.ResponseWriter, r *http.Request) {
 
 func setAdminPasswordHash(q Store, replacement string) {
 	run(q, "UPDATE settings SET value=? WHERE key='admin_hash'", replacement)
-	run(q, "DELETE FROM settings WHERE key='admin_setup_required'")
 	run(q, "DELETE FROM sessions WHERE role='admin'")
 	run(q, "DELETE FROM login_attempts WHERE bucket IN ('admin','admin-password-change')")
 }
@@ -200,14 +229,7 @@ func (a *App) changeAdminPassword(w http.ResponseWriter, r *http.Request) any {
 	if !verifyPassword(b["current_password"], str(h["value"])) {
 		bad("Le mot de passe actuel est incorrect.")
 	}
-	p, ok := b["password"].(string)
-	confirmation, confirmed := b["confirm_password"].(string)
-	if !ok || !confirmed || p != confirmation {
-		bad("Les nouveaux mots de passe ne correspondent pas.")
-	}
-	if p == defaultAdminPassword {
-		bad("Choisissez un mot de passe personnalisé pour le portail accessible sur le réseau.")
-	}
+	p := confirmedPassword(b)
 	if verifyPassword(p, str(h["value"])) {
 		bad("Choisissez un nouveau mot de passe différent.")
 	}
@@ -219,4 +241,13 @@ func (a *App) changeAdminPassword(w http.ResponseWriter, r *http.Request) any {
 	})
 	http.SetCookie(w, a.cookie("", true))
 	return Row{"ok": true}
+}
+
+func confirmedPassword(b Row) string {
+	p, ok := b["password"].(string)
+	confirmation, confirmed := b["confirm_password"].(string)
+	if !ok || !confirmed || p != confirmation {
+		bad("Les nouveaux mots de passe ne correspondent pas.")
+	}
+	return p
 }

@@ -31,7 +31,7 @@ const env = {
 const binary = resolve("bin/validahdah");
 await mkdir(env.BACKUP_DIR);
 const server = spawn(binary, [], {
-  env,
+  env: { ...env, ADMIN_PASSWORD: "" },
   stdio: "inherit",
 });
 try {
@@ -45,6 +45,49 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   assert.ok(ready, "Le serveur doit démarrer");
+  assert.equal(
+    (await (await fetch(base + "/api/setup")).json()).required,
+    true,
+  );
+  if (process.argv.includes("--browser")) {
+    const { chromium } = await import("playwright");
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH || undefined,
+      headless: true,
+      args: ["--no-sandbox"],
+    });
+    try {
+      const page = await browser.newPage();
+      await page.goto(base);
+      await page.locator("input[name=password]").fill(env.ADMIN_PASSWORD);
+      await page
+        .locator("input[name=confirm_password]")
+        .fill(env.ADMIN_PASSWORD);
+      await page
+        .getByRole("button", { name: "Initialiser le portail" })
+        .click();
+      await page.getByRole("heading", { name: "Vos projets" }).waitFor();
+      await page.reload();
+      await page.getByRole("heading", { name: "Vos projets" }).waitFor();
+    } finally {
+      await browser.close();
+    }
+  } else {
+    const response = await fetch(base + "/api/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        password: env.ADMIN_PASSWORD,
+        confirm_password: env.ADMIN_PASSWORD,
+      }),
+    });
+    assert.equal(response.status, 200);
+  }
+  assert.equal(
+    (await (await fetch(base + "/api/setup")).json()).required,
+    false,
+  );
+  console.log("Initialisation administrateur : OK");
   const run = async (file) => {
     const p = spawn(process.execPath, [file], { env, stdio: "inherit" });
     const [code] = await once(p, "exit");

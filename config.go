@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -45,15 +44,4 @@ func readConfig() Config {
 		c.SecureCookie = true
 	}
 	return c
-}
-
-func (c Config) publicExposure() bool {
-	local := func(host string) bool {
-		return host == "localhost" || net.ParseIP(host).IsLoopback()
-	}
-	if c.Host != "" && !local(c.Host) {
-		return true
-	}
-	u, err := url.Parse(c.PublicURL)
-	return err == nil && u.Hostname() != "" && !local(u.Hostname())
 }

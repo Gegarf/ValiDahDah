@@ -81,6 +81,10 @@ try {
   if (!/\/r\/[A-Za-z0-9_-]{43}$/.test(newLink) || newLink === initialLink)
     throw Error("Lien régénéré incorrect");
   await a.getByRole("button", { name: "Fermer", exact: true }).click();
+  a.once("dialog", (dialog) => dialog.dismiss());
+  await a.getByRole("button", { name: "Couper l’accès", exact: true }).click();
+  await a.getByText("Accès client actif", { exact: true }).waitFor();
+  a.once("dialog", (dialog) => dialog.accept());
   await a.getByRole("button", { name: "Couper l’accès", exact: true }).click();
   await a.getByText("Accès client coupé", { exact: true }).waitFor();
   a.once("dialog", (dialog) => dialog.accept());

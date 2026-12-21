@@ -8,7 +8,6 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"math"
 	"net/mail"
 	"os"
@@ -26,10 +25,7 @@ import (
 var schema string
 
 const databaseName = "validahdah-go.sqlite3"
-const schemaVersion = 8
-
-// Default only for a newly initialized database; existing hashes are untouched.
-const defaultAdminPassword = "ValiDahDah!!"
+const schemaVersion = 9
 
 type Row map[string]any
 
@@ -249,26 +245,14 @@ func initDB(c Config) *sql.DB {
 	}()
 	v := num(one(db, "PRAGMA user_version")["user_version"])
 	if v == 0 && first(db, "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1") == nil {
-		password := c.AdminPassword
-		if password == "" {
-			password = defaultAdminPassword
-		}
-		if len(password) < 12 || len(password) > 256 {
-			panic(fmt.Errorf("ADMIN_PASSWORD doit comporter 12 à 256 caractères"))
-		}
-		if password == defaultAdminPassword {
-			if c.publicExposure() {
-				panic("Mot de passe initial interdit sur le réseau. Configurez ADMIN_PASSWORD ou démarrez en local.")
-			}
-			log.Print("Mot de passe administrateur par défaut utilisé : changez-le à la première connexion avant d'exposer le portail sur Internet.")
+		hash := ""
+		if c.AdminPassword != "" {
+			hash = hashPassword(c.AdminPassword)
 		}
 		run(db, "PRAGMA journal_mode=WAL")
 		transact(db, func(q Store) any {
 			run(q, schema)
-			run(q, "INSERT INTO settings(key,value) VALUES('admin_hash',?)", hashPassword(password))
-			if password == defaultAdminPassword {
-				run(q, "INSERT INTO settings VALUES('admin_setup_required','1')")
-			}
+			run(q, "INSERT INTO settings(key,value) VALUES('admin_hash',?)", hash)
 			run(q, fmt.Sprintf("PRAGMA user_version=%d", schemaVersion))
 			return nil
 		})
@@ -277,19 +261,10 @@ func initDB(c Config) *sql.DB {
 			panic("Base incompatible : utilisez un nouveau dossier DATA_DIR. Les anciennes données sont conservées.")
 		}
 		existing := first(db, "SELECT value FROM settings WHERE key='admin_hash'")
-		if existing == nil || !hashFormat.MatchString(str(existing["value"])) {
+		if existing == nil || (str(existing["value"]) != "" && !hashFormat.MatchString(str(existing["value"]))) {
 			panic("Mot de passe administrateur absent ou invalide dans la base.")
 		}
-		usesInitialPassword := verifyPassword(defaultAdminPassword, str(existing["value"]))
-		if c.publicExposure() && usesInitialPassword {
-			panic("Mot de passe initial interdit sur le réseau. Démarrez en local ou utilisez reset-admin.")
-		}
 		run(db, "PRAGMA journal_mode=WAL")
-		if usesInitialPassword {
-			run(db, "INSERT OR IGNORE INTO settings VALUES('admin_setup_required','1')")
-		} else {
-			run(db, "DELETE FROM settings WHERE key='admin_setup_required'")
-		}
 	}
 	return db
 }

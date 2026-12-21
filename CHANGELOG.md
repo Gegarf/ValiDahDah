@@ -1,8 +1,11 @@
 # Historique
 
+## À venir
+- Initialisation unique du mot de passe administrateur depuis le navigateur, y compris à l'adresse HTTPS publique, sans tunnel SSH.
+- Schéma initial unique pour les nouvelles installations, avec refus des bases incompatibles et suppression des anciens mécanismes de configuration du compte.
+
 ## 0.6.0 — Installation et relecture simplifiées
 - Schéma initial allégé et suppression des chemins de compatibilité des prototypes : liens sans expiration, notifications manuelles et confirmation unique. SMTP configuré uniquement dans le portail.
-- Mot de passe initial à remplacer obligatoirement lors de la première connexion.
 - Modèles d’e-mails Nouveau document et Relance, envoyés uniquement sur demande.
 - Commentaire général client unique par révision, épinglé en haut de la discussion.
 - Liens clients sans expiration, révocation manuelle et confirmation avant régénération.
@@ -19,13 +22,8 @@
 - Schéma initial unique avec révisions successives, empreinte SHA-256 obligatoire dès le dépôt et archivage de la révision précédente. Les bases des prototypes sont refusées sans modification.
 - Export ZIP du projet avec PDF, annotations et échanges.
 - Largeur de la colonne des commentaires ajustable à la souris et mémorisée dans le navigateur.
-- Installateur relançable, vérification du port et interdiction du mot de passe initial en réseau ; test SMTP explicite en ligne de commande.
+- Installateur relançable, vérification du port et test SMTP explicite en ligne de commande.
 - SMTP configurable depuis les paramètres. Copie technique vérifiée uniquement avant mise à jour.
-
-## 0.4.1 — Mot de passe initial
-- Mot de passe administrateur initial intégré (ValiDahDah!!), surcharge facultative via ADMIN_PASSWORD.
-- Les mots de passe existants sont conservés au redémarrage et à la mise à jour.
-- Écoute locale par défaut pour éviter une exposition réseau accidentelle du mot de passe initial connu.
 
 ## 0.4.0 — Go autonome
 - Backend Go complet, SQLite pur Go, PDF Go, SMTP TLS, interface TypeScript/Vite embarquée.

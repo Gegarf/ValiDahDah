@@ -5,7 +5,6 @@ export interface Auth {
   project_id: number | null;
   name: string;
   csrf: string;
-  must_change_password?: boolean;
 }
 export interface ProjectBase {
   id: number;

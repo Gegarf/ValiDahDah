@@ -225,7 +225,7 @@ function toast(text: string) {
 }
 async function refreshReviewAlerts() {
   const notice = $("#reviewAlerts");
-  if (!isAdmin() || state.auth?.must_change_password) {
+  if (!isAdmin()) {
     reviewAlerts = [];
     notice.hidden = true;
     notice.innerHTML = "";
@@ -341,7 +341,7 @@ function copy(txt: string) {
   if (ok) toast("Copié dans le presse-papiers.");
   else window.prompt("Copiez ce texte :", txt);
 }
-function loginPage() {
+function loginPage(initial = false) {
   void refreshReviewAlerts();
   state.view = "login";
   if (clientPage()) {
@@ -357,12 +357,17 @@ function loginPage() {
     '<section class="login-form"><div class="eyebrow">' +
     "Espace administration" +
     "</div><h1>" +
-    "Bienvenue au studio." +
+    (initial ? "Configurer le portail." : "Bienvenue au studio.") +
     "</h1><p>" +
-    "Connectez-vous pour partager vos documents et recueillir les validations de vos clients." +
+    (initial
+      ? "Choisissez votre mot de passe administrateur (12 caractères minimum)."
+      : "Connectez-vous pour partager vos documents et recueillir les validations de vos clients.") +
     '</p><form class="form" id="loginForm">' +
-    '<label>Mot de passe<input name="password" type="password" autocomplete="current-password" required placeholder="Saisissez le mot de passe"></label>' +
-    '<div class="error"></div><button class="btn primary" type="submit">Accéder ' +
+    (initial
+      ? '<label>Mot de passe<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label><label>Confirmer le mot de passe<input name="confirm_password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>'
+      : '<label>Mot de passe<input name="password" type="password" autocomplete="current-password" required placeholder="Saisissez le mot de passe"></label>') +
+    '<div class="error"></div><button class="btn primary" type="submit">' +
+    (initial ? "Initialiser le portail " : "Accéder ") +
     icon("chevron") +
     '</button></form></section><small>© DahDah Studio · Accès réservé</small></div><aside class="login-art"><div class="geometry"></div><div class="art-block"><div class="eyebrow" style="color:#a1732c;margin-bottom:16px">Relecture de projet</div><h2>Chaque détail compte.</h2><p>Un espace dédié aux échanges autour de vos documents, de l’esquisse à la réception.</p></div></aside></div>';
   $("#loginForm").onsubmit = async (e) => {
@@ -372,9 +377,16 @@ function loginPage() {
     b.disabled = true;
     try {
       const data = Object.fromEntries(new FormData(form));
-      state.auth = await api<Auth>("/login", "POST", data);
+      if (initial && data.password !== data.confirm_password)
+        throw Error("Les mots de passe ne correspondent pas.");
+      state.auth = await api<Auth>(initial ? "/setup" : "/login", "POST", data);
       await start();
     } catch (e) {
+      if ((e as { status?: number }).status === 409) {
+        await start();
+        toast((e as Error).message);
+        return;
+      }
       form.querySelector(".error")!.textContent = (e as Error).message;
       b.disabled = false;
     }
@@ -844,9 +856,10 @@ async function manageClientAccess(
 ) {
   const p = state.project!;
   if (
-    regenerate &&
     !confirm(
-      "Régénérer le lien ? Tous les anciens liens et les sessions du client seront immédiatement invalidés.",
+      regenerate
+        ? "Régénérer le lien ? Tous les anciens liens et les sessions du client seront immédiatement invalidés."
+        : "Couper l’accès au projet ? Tous les liens et les sessions du client seront immédiatement invalidés. Pour rétablir son accès, vous devrez régénérer un lien.",
     )
   )
     return;
@@ -1146,20 +1159,16 @@ function updatePanel(s: Settings) {
       : '<div class="rule"></div><div class="warning">Le service de mise à jour n’est pas activé. Configurez votre dépôt GitHub lors de l’installation systemd (voir le guide).</div>')
   );
 }
-function changeAdminPassword(initial = false) {
+function changeAdminPassword() {
   modal(
-    initial
-      ? "Première connexion — Choisir un mot de passe"
-      : "Modifier le mot de passe administrateur",
+    "Modifier le mot de passe administrateur",
     form(
-      (initial
-        ? '<input type="hidden" name="current_password" value="ValiDahDah!!">'
-        : field(
-            "current_password",
-            "Mot de passe actuel",
-            "",
-            'required type="password" autocomplete="current-password" maxlength="256"',
-          )) +
+      field(
+        "current_password",
+        "Mot de passe actuel",
+        "",
+        'required type="password" autocomplete="current-password" maxlength="256"',
+      ) +
         field(
           "password",
           "Nouveau mot de passe",
@@ -1173,7 +1182,7 @@ function changeAdminPassword(initial = false) {
           'required type="password" autocomplete="new-password" minlength="12" maxlength="256"',
         ) +
         '<div class="warning">12 caractères minimum. Après la modification, toutes les sessions d’administration seront déconnectées. Les accès clients restent inchangés.</div>',
-      initial ? "Choisir le mot de passe" : "Modifier le mot de passe",
+      "Modifier le mot de passe",
     ),
     async (f) => {
       if (f.get("password") !== f.get("confirm_password"))
@@ -2190,16 +2199,12 @@ async function start() {
       await openDoc(doc);
     else renderProject();
   } else if (isAdmin()) {
-    if (state.auth?.must_change_password) {
-      loginPage();
-      changeAdminPassword(true);
-      return;
-    }
     await dashboard();
     void refreshReviewAlerts();
   } else {
     state.auth = null;
-    loginPage();
+    const setup = await api<{ required: boolean }>("/setup");
+    loginPage(setup.required);
   }
 }
 async function action(el: HTMLElement & { disabled?: boolean }) {
