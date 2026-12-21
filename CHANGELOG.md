@@ -1,8 +1,9 @@
 # Historique
 
-## À venir
+## 0.6.1 — Première connexion et gestion des accès
 - Initialisation unique du mot de passe administrateur depuis le navigateur, y compris à l'adresse HTTPS publique, sans tunnel SSH.
-- Schéma initial unique pour les nouvelles installations, avec refus des bases incompatibles et suppression des anciens mécanismes de configuration du compte.
+- Suppression des anciens mécanismes de configuration du compte et schéma SQLite initial 9. Les bases des versions précédentes sont refusées sans modification.
+- Avertissement avec confirmation avant de couper l’accès client et d’invalider ses liens et sessions.
 
 ## 0.6.0 — Installation et relecture simplifiées
 - Schéma initial allégé et suppression des chemins de compatibilité des prototypes : liens sans expiration, notifications manuelles et confirmation unique. SMTP configuré uniquement dans le portail.

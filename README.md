@@ -1,4 +1,4 @@
-# ValiDahDah 0.6.0
+# ValiDahDah 0.6.1
 
 Portail privé de relecture et de validation PDF de DahDah Studio. Un exécutable autonome Linux (x86-64 ou ARM64), avec SQLite intégré. Aucun Docker, Node.js, Go ou serveur SQL à installer en production.
 
