@@ -19,21 +19,24 @@ func TestCompleteBackup(t *testing.T) {
 	data := t.TempDir()
 	db := initDB(Config{DataDir: data, AdminPassword: "Mot-de-passe-Test-2026"})
 	defer db.Close()
-	p := insert(db, "INSERT INTO projects(slug,name,client,email,password_hash,created_at) VALUES(?,?,?,?,?,?)", "slug-test", "Projet test", "Client", "client@example.com", hashPassword("Un-client-de-test"), now())
+	p := insert(db, "INSERT INTO projects(name,client,email,created_at) VALUES(?,?,?,?)", "Projet test", "Client", "client@example.com", now())
 	f := insert(db, "INSERT INTO phases(project_id,name,position) VALUES(?,?,?)", p, "Esquisse", 1)
 	storage := "0123456789abcdef0123456789abcdef.pdf"
 	original := []byte("%PDF-1.4 fixture de test")
 	if err := os.WriteFile(filepath.Join(data, "pdf", storage), original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	d := insert(db, "INSERT INTO documents(phase_id,name,storage,pages,size,created_at) VALUES(?,?,?,?,?,?)", f, "Plan", storage, 1, len(original), now())
-	run(db, "INSERT INTO comments(document_id,page,x,y,body,author,role,created_at) VALUES(?,?,?,?,?,?,?,?)", d, 1, .5, .5, "Remarque originale", "Client", "client", now())
+	d := insert(db, "INSERT INTO documents(phase_id,name,storage,pages,size,sha256,created_at) VALUES(?,?,?,?,?,?,?)", f, "Plan", storage, 1, len(original), pdfHash(filepath.Join(data, "pdf", storage)), now())
+	run(db, "INSERT INTO comments(document_id,page,x,y,body,author,role,owner_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", d, 1, .5, .5, "Remarque originale", "Client", "client", digest("test"), now())
 	// An unrelated partial file must never be copied.
 	if err := os.WriteFile(filepath.Join(data, "pdf", "upload.part"), []byte("partial"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	output := filepath.Join(t.TempDir(), "backup.tar.gz")
 	if err := createBackup(data, output); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBackup(output); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.Open(output)
@@ -74,11 +77,23 @@ func TestCompleteBackup(t *testing.T) {
 	if one(restored, "SELECT body FROM comments WHERE document_id=?", d)["body"] != "Remarque originale" {
 		t.Fatal("remarque absente")
 	}
-	if _, err = restored.Exec("DELETE FROM comments"); err == nil {
-		t.Fatal("déclencheur d’immutabilité absent")
+	if _, err = restored.Exec("UPDATE comments SET page=2"); err == nil {
+		t.Fatal("le repère d'une remarque doit rester lié à sa page")
 	}
 	if createBackup(data, output) == nil {
 		t.Fatal("écrasement d’une sauvegarde existante")
+	}
+	// Even a same-sized alteration must be detected during the restore check.
+	original[len(original)-1] = '!'
+	if err = os.WriteFile(filepath.Join(data, "pdf", storage), original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	altered := filepath.Join(t.TempDir(), "altered.tar.gz")
+	if err = createBackup(data, altered); err != nil {
+		t.Fatal(err)
+	}
+	if verifyBackup(altered) == nil {
+		t.Fatal("altération du PDF non détectée")
 	}
 }
 

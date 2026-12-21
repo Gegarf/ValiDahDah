@@ -1,5 +1,6 @@
 export type Role = "admin" | "client";
-export type ReviewStatus = "review" | "approved" | "changes";
+export type ReviewStatus =
+  "review" | "submitted" | "cancelled" | "acknowledged";
 export interface Auth {
   role: Role;
   project_id: number | null;
@@ -8,7 +9,6 @@ export interface Auth {
 }
 export interface ProjectBase {
   id: number;
-  slug: string;
   name: string;
   client: string;
   email?: string;
@@ -21,8 +21,21 @@ export interface ProjectSummary extends ProjectBase {
   documents: number;
   comments: number;
 }
+export interface ReviewAlert {
+  decision_id: number;
+  document_id: number;
+  project_id: number;
+  project_name: string;
+  document_name: string;
+  revision: number;
+  client_name: string;
+  submitted_at: string;
+}
 export interface DocumentSummary {
   id: number;
+  root_id: number;
+  revision: number;
+  superseded: number;
   name: string;
   pages: number;
   size: number;
@@ -41,7 +54,8 @@ export interface Phase {
 }
 export interface Project extends ProjectBase {
   phases: Phase[];
-  share_url?: string;
+  access_enabled?: number;
+  access_expires_at?: number;
 }
 export interface Pin {
   page: number;
@@ -50,7 +64,6 @@ export interface Pin {
 }
 export interface Comment extends Pin {
   mine: number;
-  pending?: boolean;
   edited_at?: string;
   id: number;
   number: number;
@@ -59,7 +72,6 @@ export interface Comment extends Pin {
   author: string;
   role: Role;
   created_at: string;
-  resolved: number;
 }
 export interface Decision {
   id: number;
@@ -77,9 +89,11 @@ export interface Doc extends Omit<DocumentSummary, "comments" | "status"> {
   project_name: string;
   comments: Comment[];
   decisions: Decision[];
+  revisions?: DocumentSummary[];
 }
 export interface Notification {
   id: number;
+  kind: "document" | "studio_response";
   project_name: string;
   document_name: string;
   email: string;
@@ -107,16 +121,13 @@ export interface UpdateStatus {
 }
 export interface Settings {
   version: string;
+  portal_name: string;
   public_url: string;
   smtp_configured: boolean;
   updates_enabled: boolean;
   update_pending: boolean;
   check_pending: boolean;
   update_status: UpdateStatus;
-  backup_enabled: boolean;
-  backup_pending: boolean;
-  backup_status: UpdateStatus;
-  backups: { name: string; size: number; created_at: string }[];
 }
 export interface Created {
   id: number;

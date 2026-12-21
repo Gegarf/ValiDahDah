@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"io"
 	"io/fs"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,8 +22,8 @@ import (
 	"time"
 )
 
-// Version is set by the release build (go build -ldflags '-X main.version=0.4.1').
-var version = "0.4.1"
+// Version is set by the release build (go build -ldflags '-X main.version=0.5.0').
+var version = "0.5.0"
 
 //go:embed all:dist/web
 var webFiles embed.FS
@@ -77,6 +79,7 @@ func recoverHTTP(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://use.typekit.net https://p.typekit.net; font-src 'self' data: https://use.typekit.net; img-src 'self' data: blob: https://p.typekit.net; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "private, no-store")
@@ -113,13 +116,16 @@ func (a *App) handler() http.Handler {
 	must(err)
 	index, err := fs.ReadFile(web, "index.html")
 	must(err)
+	indexTemplate, err := template.New("index").Parse(string(index))
+	must(err)
 	serveIndex := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(index)
+		_ = indexTemplate.Execute(w, struct{ Name string }{portalName(a.db)})
 	}
 	m.HandleFunc("GET /{$}", serveIndex)
-	m.HandleFunc("GET /p/{slug}", serveIndex)
+	m.HandleFunc("GET /projet", serveIndex)
+	m.HandleFunc("GET /r/{token}", a.redeemClientLink)
 	assets := http.FileServer(http.FS(web))
 	m.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") {
@@ -162,6 +168,28 @@ func main() {
 		must(createBackup(c.DataDir, os.Args[2]))
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "verify-backup" {
+		must(verifyBackup(os.Args[2]))
+		fmt.Println("Restauration de contrôle réussie : SQLite et PDF vérifiés.")
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "test-smtp" {
+		c = c.withSMTP()
+		if c.SMTPHost == "" {
+			panic("SMTP non configuré")
+		}
+		name := defaultPortalName
+		if exists(filepath.Join(c.DataDir, databaseName)) {
+			db := openExistingDB(c.DataDir)
+			name = portalName(db)
+			db.Close()
+		}
+		if err := sendSMTP(c, os.Args[2], name+" — Test SMTP", "Message de test du portail DahDah Studio.\r\n"); err != nil {
+			panic("Échec SMTP : vérifiez les paramètres du serveur et les certificats.")
+		}
+		fmt.Println("Message de test accepté par le serveur SMTP.")
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "invalidate-sessions" {
 		db := openExistingDB(c.DataDir)
 		defer db.Close()
@@ -199,6 +227,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	go a.mailWorker(ctx)
+	go a.fileDeletionWorker(ctx)
 	srv := &http.Server{Addr: net.JoinHostPort(c.Host, c.Port), Handler: a.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 8 * time.Minute, WriteTimeout: 8 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	go func() {
 		<-ctx.Done()

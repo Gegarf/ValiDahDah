@@ -46,3 +46,7 @@ test-results/
 *~
 .DS_Store
 Thumbs.db
+
+# Configuration SMTP locale
+smtp.json
+.smtp-*

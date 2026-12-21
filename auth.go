@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"net"
 	"net/http"
 	"strconv"
@@ -43,7 +45,7 @@ func projectAccess(q Store, s Session, id int64) {
 	if s.Role != "admin" && num(s.ProjectID) != id {
 		missing()
 	}
-	one(q, "SELECT 1 FROM projects WHERE id=? AND (archived=0 OR ?='admin')", id, s.Role)
+	one(q, "SELECT 1 FROM projects WHERE id=? AND ((archived=0 AND access_enabled=1) OR ?='admin')", id, s.Role)
 }
 
 const reviewStatusSQL = `COALESCE((
@@ -51,21 +53,27 @@ const reviewStatusSQL = `COALESCE((
 ), 'review')`
 
 func docAccess(q Store, s Session, id int64) Row {
-	d := one(q, `SELECT f.project_id, d.locked, d.pages
+	d := one(q, `SELECT f.project_id,d.phase_id,d.archived,d.locked,d.pages,COALESCE(d.root_id,d.id) AS root_id,d.revision,`+supersededSQL+` AS superseded,`+reviewStatusSQL+` AS status
 		FROM documents d
 		JOIN phases f ON f.id=d.phase_id
 		JOIN projects p ON p.id=f.project_id
-		WHERE d.id=? AND ((d.archived=0 AND f.archived=0 AND p.archived=0) OR ?='admin')`, id, s.Role)
+		WHERE d.id=? AND ((d.archived=0 AND f.archived=0 AND p.archived=0 AND NOT `+supersededSQL+`) OR ?='admin')`, id, s.Role)
 	projectAccess(q, s, num(d["project_id"]))
 	return d
 }
 
 func reviewAccess(q Store, s Session, id int64) Row {
 	d := docAccess(q, s, id)
-	if s.Role == "client" {
-		if num(d["locked"]) != 0 {
-			fail(409, "Ce PDF est verrouillé.")
-		}
+	if s.Role == "client" && num(d["locked"]) != 0 {
+		fail(409, "Ce PDF est verrouillé.")
+	}
+	return d
+}
+
+func commentAccess(q Store, s Session, id int64) Row {
+	d := reviewAccess(q, s, id)
+	if s.Role == "client" && str(d["status"]) == "submitted" {
+		fail(409, "Annulez votre retour pour modifier vos commentaires.")
 	}
 	return d
 }
@@ -77,6 +85,9 @@ func throttle(q Store, bucket string, max int64) {
 		fail(429, "Trop de tentatives. Réessayez dans dix minutes.")
 	}
 }
+
+const clientLinkLifetime = 30 * 24 * 60 * 60
+
 func (a *App) cookie(raw string, expire bool) *http.Cookie {
 	c := &http.Cookie{Name: "vali_session", Value: raw, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookie, SameSite: http.SameSiteStrictMode, MaxAge: 604800, Expires: time.Now().Add(7 * 24 * time.Hour)}
 	if expire {
@@ -85,6 +96,35 @@ func (a *App) cookie(raw string, expire bool) *http.Cookie {
 	}
 	return c
 }
+
+func (a *App) issueSession(w http.ResponseWriter, r *http.Request, s Session, expires int64) Session {
+	raw := randomHex(32)
+	s.CSRF, s.TokenHash = randomHex(32), digest(raw)
+	transact(a.db, func(q Store) any {
+		if old, err := r.Cookie("vali_session"); err == nil {
+			run(q, "DELETE FROM sessions WHERE token_hash=?", digest(old.Value))
+		}
+		run(q, "DELETE FROM sessions WHERE expires<=?", unix())
+		run(q, "INSERT INTO sessions VALUES(?,?,?,?,?,?)", s.TokenHash, s.CSRF, s.Role, s.ProjectID, s.Name, expires)
+		return nil
+	})
+	cookie := a.cookie(raw, false)
+	cookie.Expires = time.Unix(expires, 0)
+	cookie.MaxAge = int(expires - unix())
+	if s.Role == "client" {
+		cookie.Secure = true
+		cookie.SameSite = http.SameSiteLaxMode
+		identity, err := r.Cookie("vali_reviewer")
+		key := randomHex(32)
+		if err == nil && len(identity.Value) == 64 {
+			key = identity.Value
+		}
+		http.SetCookie(w, &http.Cookie{Name: "vali_reviewer", Value: key, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: 365 * 86400})
+	}
+	http.SetCookie(w, cookie)
+	return s
+}
+
 func (a *App) login(w http.ResponseWriter, r *http.Request) any {
 	b := body(w, r)
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -92,62 +132,58 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) any {
 		ip = r.RemoteAddr
 	}
 	throttle(a.db, "ip:"+ip, 60)
-	role, name := "admin", "DahDah Studio"
-	var project any
-	if b["slug"] != nil {
-		slug := clean(b["slug"], 100)
-		p := first(a.db, "SELECT id,password_hash FROM projects WHERE slug=? AND archived=0", slug)
-		if p == nil {
-			fail(401, "Lien ou mot de passe incorrect.")
-		}
-		bucket := "project:" + strconv.FormatInt(num(p["id"]), 10)
-		throttle(a.db, bucket, 15)
-		if !verifyPassword(b["password"], str(p["password_hash"])) {
-			fail(401, "Lien ou mot de passe incorrect.")
-		}
-		role = "client"
-		project = p["id"]
-		name = clean(b["name"], 100)
-		run(a.db, "DELETE FROM login_attempts WHERE bucket=?", bucket)
-	} else {
-		throttle(a.db, "admin", 15)
-		h := one(a.db, "SELECT value FROM settings WHERE key='admin_hash'")
-		if !verifyPassword(b["password"], str(h["value"])) {
-			fail(401, "Mot de passe incorrect.")
-		}
-		run(a.db, "DELETE FROM login_attempts WHERE bucket='admin'")
+	throttle(a.db, "admin", 15)
+	h := one(a.db, "SELECT value FROM settings WHERE key='admin_hash'")
+	if !verifyPassword(b["password"], str(h["value"])) {
+		fail(401, "Mot de passe incorrect.")
 	}
-	raw, csrf := randomHex(32), randomHex(32)
-	transact(a.db, func(q Store) any {
-		if old, err := r.Cookie("vali_session"); err == nil {
-			run(q, "DELETE FROM sessions WHERE token_hash=?", digest(old.Value))
-		}
-		run(q, "DELETE FROM sessions WHERE expires<=?", unix())
-		run(q, "INSERT INTO sessions VALUES(?,?,?,?,?,?)", digest(raw), csrf, role, project, name, unix()+604800)
-		return nil
-	})
-	http.SetCookie(w, a.cookie(raw, false))
-	if role == "client" {
-		identity, err := r.Cookie("vali_reviewer")
-		key := randomHex(32)
-		if err == nil && len(identity.Value) == 64 {
-			key = identity.Value
-		}
-		http.SetCookie(w, &http.Cookie{Name: "vali_reviewer", Value: key, Path: "/", HttpOnly: true, Secure: a.cfg.SecureCookie, SameSite: http.SameSiteStrictMode, MaxAge: 365 * 86400})
-	}
-	return Session{Role: role, Name: name, CSRF: csrf, ProjectID: project}.public()
+	run(a.db, "DELETE FROM login_attempts WHERE bucket='admin'")
+	return a.issueSession(w, r, Session{Role: "admin", Name: "DahDah Studio"}, unix()+604800).public()
 }
+
 func (a *App) logout(w http.ResponseWriter, r *http.Request) any {
 	s := a.auth(r, true)
 	run(a.db, "DELETE FROM sessions WHERE token_hash=?", s.TokenHash)
 	http.SetCookie(w, a.cookie("", true))
 	return ok()
 }
-func resetPassword(q Store, p int64, s Session, value any) {
-	run(q, "UPDATE projects SET password_hash=? WHERE id=?", hashPassword(value), p)
-	run(q, "DELETE FROM sessions WHERE project_id=?", p)
-	run(q, "DELETE FROM login_attempts WHERE bucket=?", "project:"+strconv.FormatInt(p, 10))
-	audit(q, p, s.Name, "Mot de passe client réinitialisé", "Sessions client révoquées")
+
+// A fresh bearer link is shown or mailed once. Only its digest is persisted.
+func (a *App) createClientLink(q Store, project int64) Row {
+	var secret [32]byte
+	_, err := rand.Read(secret[:])
+	must(err)
+	token := base64.RawURLEncoding.EncodeToString(secret[:])
+	expires := unix() + clientLinkLifetime
+	run(q, "INSERT INTO client_links(token_hash,project_id,expires_at) VALUES(?,?,?)", digest(token), project, expires)
+	return Row{"link": a.cfg.PublicURL + "/r/" + token, "expires_at": expires}
+}
+
+func revokeClientAccess(q Store, project int64) {
+	run(q, "UPDATE projects SET access_enabled=0 WHERE id=?", project)
+	run(q, "UPDATE client_links SET revoked_at=? WHERE project_id=? AND revoked_at IS NULL", unix(), project)
+	run(q, "DELETE FROM sessions WHERE project_id=?", project)
+}
+
+func (a *App) redeemClientLink(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	token := r.PathValue("token")
+	p := first(a.db, `SELECT p.id,p.client,l.expires_at FROM client_links l JOIN projects p ON p.id=l.project_id
+ WHERE l.token_hash=? AND l.revoked_at IS NULL AND l.expires_at>? AND p.archived=0 AND p.access_enabled=1`, digest(token), unix())
+	if len(token) != 43 || p == nil {
+		http.Redirect(w, r, "/projet?access=invalid", http.StatusSeeOther)
+		return
+	}
+	target := "/projet"
+	if document, err := strconv.ParseInt(r.URL.Query().Get("document"), 10, 64); err == nil && document > 0 {
+		target += "?document=" + strconv.FormatInt(document, 10)
+	}
+	if r.Method == http.MethodGet {
+		a.issueSession(w, r, Session{Role: "client", Name: str(p["client"]), ProjectID: p["id"]}, num(p["expires_at"]))
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func setAdminPasswordHash(q Store, replacement string) {
@@ -171,6 +207,9 @@ func (a *App) changeAdminPassword(w http.ResponseWriter, r *http.Request) any {
 	confirmation, confirmed := b["confirm_password"].(string)
 	if !ok || !confirmed || p != confirmation {
 		bad("Les nouveaux mots de passe ne correspondent pas.")
+	}
+	if a.cfg.publicExposure() && p == defaultAdminPassword {
+		bad("Choisissez un mot de passe personnalisé pour le portail accessible sur le réseau.")
 	}
 	if verifyPassword(p, str(h["value"])) {
 		bad("Choisissez un nouveau mot de passe différent.")

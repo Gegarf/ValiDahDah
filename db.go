@@ -26,6 +26,7 @@ import (
 var schema string
 
 const databaseName = "validahdah-go.sqlite3"
+const schemaVersion = 7
 
 // Default only for a newly initialized database; existing hashes are untouched.
 const defaultAdminPassword = "ValiDahDah!!"
@@ -219,7 +220,12 @@ func openExistingDB(dataDir string) *sql.DB {
 	path := filepath.Join(dataDir, databaseName)
 	_, err := os.Stat(path)
 	must(err)
-	return openDB(path)
+	db := openDB(path)
+	if num(one(db, "PRAGMA user_version")["user_version"]) != schemaVersion {
+		db.Close()
+		panic("Base incompatible : utilisez un nouveau dossier DATA_DIR ou une sauvegarde de la version actuelle.")
+	}
+	return db
 }
 
 func openDB(path string) *sql.DB {
@@ -229,14 +235,20 @@ func openDB(path string) *sql.DB {
 	db.SetMaxIdleConns(1)
 	run(db, "PRAGMA busy_timeout=10000")
 	run(db, "PRAGMA foreign_keys=ON")
+	run(db, "PRAGMA secure_delete=ON")
 	return db
 }
 func initDB(c Config) *sql.DB {
 	must(os.MkdirAll(filepath.Join(c.DataDir, "pdf"), 0700))
 	db := openDB(filepath.Join(c.DataDir, databaseName))
-	run(db, schema)
-	existing := first(db, "SELECT value FROM settings WHERE key='admin_hash'")
-	if existing == nil {
+	defer func() {
+		if e := recover(); e != nil {
+			db.Close()
+			panic(e)
+		}
+	}()
+	v := num(one(db, "PRAGMA user_version")["user_version"])
+	if v == 0 && first(db, "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1") == nil {
 		password := c.AdminPassword
 		if password == "" {
 			password = defaultAdminPassword
@@ -245,11 +257,30 @@ func initDB(c Config) *sql.DB {
 			panic(fmt.Errorf("ADMIN_PASSWORD doit comporter 12 à 256 caractères"))
 		}
 		if password == defaultAdminPassword {
+			if c.publicExposure() {
+				panic("Mot de passe initial interdit sur le réseau. Configurez ADMIN_PASSWORD ou démarrez en local.")
+			}
 			log.Print("Mot de passe administrateur par défaut utilisé : changez-le dans Paramètres avant d'exposer le portail sur Internet.")
 		}
-		run(db, "INSERT INTO settings(key,value) VALUES('admin_hash',?)", hashPassword(password))
-	} else if !hashFormat.MatchString(str(existing["value"])) {
-		panic(fmt.Errorf("base incompatible : utilisez un nouveau dossier de données ou migrez explicitement"))
+		run(db, "PRAGMA journal_mode=WAL")
+		transact(db, func(q Store) any {
+			run(q, schema)
+			run(q, "INSERT INTO settings(key,value) VALUES('admin_hash',?)", hashPassword(password))
+			run(q, fmt.Sprintf("PRAGMA user_version=%d", schemaVersion))
+			return nil
+		})
+	} else {
+		if v != schemaVersion {
+			panic("Base incompatible : utilisez un nouveau dossier DATA_DIR. Les anciennes données sont conservées.")
+		}
+		existing := first(db, "SELECT value FROM settings WHERE key='admin_hash'")
+		if existing == nil || !hashFormat.MatchString(str(existing["value"])) {
+			panic("Mot de passe administrateur absent ou invalide dans la base.")
+		}
+		if c.publicExposure() && verifyPassword(defaultAdminPassword, str(existing["value"])) {
+			panic("Mot de passe initial interdit sur le réseau. Démarrez en local ou utilisez reset-admin.")
+		}
+		run(db, "PRAGMA journal_mode=WAL")
 	}
 	return db
 }

@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 const BASE = process.env.TEST_URL || "http://127.0.0.1:18080";
 const adminPassword = process.env.ADMIN_PASSWORD || "Admin-Test-2026!";
-const clientPassword = "Client-Test-2026!";
-const newClientPassword = "Client-Nouveau-2026!";
+const clientEmail = "client@example.com";
 export function samplePDF() {
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -52,6 +51,32 @@ function client() {
   let session = "",
     csrf = "";
   return {
+    async redeem(link, valid = true) {
+      const res = await fetch(link, {
+        redirect: "manual",
+        headers: session ? { Cookie: session } : {},
+      });
+      assert.equal(res.status, 303);
+      assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+      assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
+      assert.equal(res.headers.get("cache-control"), "no-store");
+      if (!valid) {
+        assert.equal(res.headers.get("location"), "/projet?access=invalid");
+        assert.equal(res.headers.get("set-cookie"), null);
+        return;
+      }
+      assert.match(
+        res.headers.get("location"),
+        /^\/projet(?:\?document=\d+)?$/,
+      );
+      const cookies = res.headers.getSetCookie();
+      const authCookie = cookies.find((c) => c.startsWith("vali_session="));
+      assert.match(authCookie, /HttpOnly/i);
+      assert.match(authCookie, /Secure/i);
+      assert.match(authCookie, /SameSite=Lax/i);
+      session = cookies.map((c) => c.split(";")[0]).join("; ");
+      return this.call("/session");
+    },
     async call(path, method = "GET", body, status = 200) {
       let opt = { method, headers: {} };
       if (session) opt.headers.Cookie = session;
@@ -74,7 +99,7 @@ function client() {
       );
       let set = res.headers.get("set-cookie");
       if (set) session = set.split(";")[0];
-      if (res.headers.get("content-type")?.includes("application/pdf"))
+      if (/application\/(pdf|zip)/.test(res.headers.get("content-type") || ""))
         return await res.arrayBuffer();
       let result = await res.json().catch(() => ({}));
       if (result.csrf) csrf = result.csrf;
@@ -88,16 +113,37 @@ async function run() {
     other = client(),
     anonymous = client();
   await admin.call("/login", "POST", { password: adminPassword });
+  const templates = await admin.call("/phase-templates");
+  assert.equal(templates.length, 7);
   const stamp = Date.now(),
     p = await admin.call("/projects", "POST", {
       name: "Appartement test " + stamp,
-      client: "Client test",
-      email: "client@example.com",
-      password: clientPassword,
-      default_phases: true,
+      client: "Camille Test",
+      email: clientEmail,
+      phases: templates,
     });
+  assert.match(p.link, /\/r\/[A-Za-z0-9_-]{43}$/);
+  assert.ok(p.expires_at > Date.now() / 1000 + 29 * 86400);
   const project = await admin.call("/projects/" + p.id);
+  assert.equal(project.link, undefined);
+  assert.equal(project.token_hash, undefined);
   assert.equal(project.phases.length, 7);
+  assert.deepEqual(
+    project.phases.map((f) => f.name),
+    templates,
+  );
+  await admin.call(
+    "/phases/" + project.phases[0].id,
+    "PATCH",
+    { name: "Autre nom" },
+    400,
+  );
+  await admin.call(
+    "/projects/" + p.id + "/phases",
+    "POST",
+    { name: templates[0] },
+    409,
+  );
   const phase = await admin.call("/projects/" + p.id + "/phases", "POST", {
     name: "Mobilier sur mesure",
     position: 11,
@@ -120,11 +166,14 @@ async function run() {
   );
   assert.equal(d.pages, 2);
   await anonymous.call("/documents/" + d.id + "/file", "GET", undefined, 401);
-  await guest.call("/login", "POST", {
-    slug: p.slug,
-    password: clientPassword,
-    name: "Camille Test",
-  });
+  await guest.redeem(BASE + "/r/" + "a".repeat(43), false);
+  const head = await fetch(p.link, { method: "HEAD", redirect: "manual" });
+  assert.equal(head.status, 303);
+  assert.equal(head.headers.get("set-cookie"), null);
+  const scanner = client();
+  await scanner.redeem(p.link);
+  const identity = await guest.redeem(p.link + "?document=" + d.id);
+  assert.equal(identity.name, "Camille Test");
   const gp = await guest.call("/projects/" + p.id);
   assert.equal(gp.name, project.name);
   assert.equal(gp.email, undefined);
@@ -133,30 +182,97 @@ async function run() {
   assert.equal(gp.phases[0].documents[0].id, d.id);
   await guest.call("/documents/" + d.id + "/file");
   await guest.call("/projects", "GET", undefined, 403);
-  await guest.call("/backups", "POST", {}, 403);
-  await admin.call("/backups", "POST", {});
-  assert.equal((await admin.call("/settings")).backup_pending, true);
+  await guest.call("/settings/smtp", "GET", undefined, 403);
+  await admin.call("/settings/smtp", "PATCH", {
+    host: "",
+    port: "587",
+    mode: "starttls",
+    user: "test",
+    from: "",
+    password: "test-secret",
+  });
+  const smtp = await admin.call("/settings/smtp");
+  assert.equal(smtp.has_password, true);
+  assert.equal(smtp.password, undefined);
   await guest.call("/phases/" + phase.id, "PATCH", { name: "interdit" }, 403);
-  await guest.call(
-    "/projects/" + p.id + "/reset-password",
-    "POST",
-    { password: newClientPassword },
-    403,
-  );
+  await guest.call("/projects/" + p.id + "/regenerate-link", "POST", {}, 403);
   let otherP = await admin.call("/projects", "POST", {
     name: "Projet privé " + stamp,
     client: "Autre",
     email: "autre@example.com",
-    password: clientPassword,
-    default_phases: false,
+    phases: ["Réception", "Esquisse"],
   });
-  await other.call("/login", "POST", {
-    slug: otherP.slug,
-    password: clientPassword,
-    name: "Autre",
+  const chosen = await admin.call("/projects/" + otherP.id);
+  assert.deepEqual(
+    chosen.phases.map((f) => f.name),
+    ["Esquisse", "Réception"],
+  );
+  assert.deepEqual(
+    chosen.phases.map((f) => f.position),
+    [1, 7],
+  );
+  const added = await admin.call("/projects/" + otherP.id + "/phases", "POST", {
+    name: "Avant-projet",
   });
+  await admin.call("/phases/" + added.id, "PATCH", { archived: true });
+  assert.equal(
+    (await admin.call("/projects/" + otherP.id)).phases.find(
+      (f) => f.id === added.id,
+    ).archived,
+    1,
+  );
+  const restored = await admin.call(
+    "/projects/" + otherP.id + "/phases",
+    "POST",
+    { name: "Avant-projet" },
+  );
+  assert.equal(restored.id, added.id);
+  assert.equal(
+    (await admin.call("/projects/" + otherP.id)).phases.find(
+      (f) => f.id === added.id,
+    ).archived,
+    0,
+  );
+  await admin.call("/phases/" + added.id, "DELETE", {
+    confirmation: "SUPPRIMER",
+    empty_only: true,
+  });
+  assert.ok(
+    !(await admin.call("/projects/" + otherP.id)).phases.some(
+      (f) => f.id === added.id,
+    ),
+  );
+  const replacement = await admin.call(
+    "/projects/" + otherP.id + "/phases",
+    "POST",
+    { name: "Avant-projet" },
+  );
+  assert.notEqual(replacement.id, added.id);
+  await other.redeem(otherP.link);
   await other.call("/documents/" + d.id + "/file", "GET", undefined, 404);
   await other.call("/projects/" + p.id, "GET", undefined, 404);
+  await admin.call("/projects/" + otherP.id, "PATCH", {
+    email: "autre-nouveau@example.com",
+  });
+  await other.call("/session", "GET", undefined, 401);
+  await other.redeem(otherP.link, false);
+  const otherAccess = await admin.call(
+    "/projects/" + otherP.id + "/regenerate-link",
+    "POST",
+    {},
+  );
+  otherP.link = otherAccess.link;
+  await other.redeem(otherP.link);
+  assert.equal((await admin.call("/settings")).portal_name, "ValiDahDah");
+  await guest.call("/settings/name", "PATCH", { name: "Interdit" }, 403);
+  await anonymous.call("/settings/name", "PATCH", { name: "Interdit" }, 401);
+  await admin.call("/settings/name", "PATCH", { name: "   " }, 400);
+  await admin.call("/settings/name", "PATCH", { name: "Nom\ninterdit" }, 400);
+  const customName = "Studio & Plans <2026>";
+  await admin.call("/settings/name", "PATCH", { name: customName });
+  assert.equal((await admin.call("/settings")).portal_name, customName);
+  const loginHTML = await fetch(BASE + "/projet").then((r) => r.text());
+  assert.ok(loginHTML.includes("Studio &amp; Plans &lt;2026&gt;"));
   let comment = await guest.call("/documents/" + d.id + "/comments", "POST", {
     page: 2,
     x: 0.4,
@@ -168,60 +284,84 @@ async function run() {
   assert.ok(doc.comments[0].created_at);
   assert.equal(doc.comments[0].page, 2);
   await guest.call(
-    "/comments/" + comment.id + "/resolve",
-    "POST",
-    { resolved: true },
-    403,
-  );
-  await guest.call(
     "/documents/" + d.id + "/comments",
     "POST",
     { page: 3, x: 0.2, y: 0.2, body: "Invalide" },
     400,
   );
-  await guest.call("/documents/" + d.id + "/decisions", "POST", {
-    status: "changes",
-    note: "Merci de revoir la disposition générale.",
-  });
-  let reviewed = await guest.call("/projects/" + p.id);
-  assert.equal(reviewed.phases.length, 1);
-  let detail = await admin.call("/documents/" + d.id);
-  assert.equal(
-    detail.decisions[0].note,
-    "Merci de revoir la disposition générale.",
-  );
+  const detail = await admin.call("/documents/" + d.id);
   const submit = "/documents/" + d.id + "/decisions";
   const impostor = client();
-  await impostor.call("/login", "POST", {
-    slug: p.slug,
-    password: clientPassword,
-    name: "Camille Test",
+  await impostor.redeem(p.link);
+  const commentPath = "/comments/" + comment.id;
+  await impostor.call(commentPath, "PATCH", { body: "Interdit" }, 403);
+  await impostor.call(commentPath, "DELETE", undefined, 403);
+  await other.call(commentPath, "DELETE", undefined, 404);
+  const general = await guest.call("/documents/" + d.id + "/comments", "POST", {
+    body: "Remarque générale",
   });
-  const changes = [
-    { body: "Remarque générale" },
-    { id: comment.id, body: "Cloison corrigée" },
-  ];
-  await impostor.call(
-    submit,
+  await guest.call(commentPath, "PATCH", { body: "Cloison à revoir" });
+  let edited = await guest.call("/documents/" + d.id);
+  await guest.call(submit, "POST", {
+    status: "submitted",
+    version: edited.version,
+  });
+  const afterApproval = await guest.call("/documents/" + d.id);
+  await guest.call("/reviews/pending", "GET", undefined, 403);
+  const pendingReturn = (await admin.call("/reviews/pending")).find(
+    (r) => r.document_id === d.id,
+  );
+  assert.equal(pendingReturn.client_name, "Camille Test");
+  await guest.call(commentPath, "PATCH", { body: "Bloqué" }, 409);
+  await guest.call("/comments/" + general.id, "DELETE", undefined, 409);
+  await guest.call(
+    "/documents/" + d.id + "/comments",
     "POST",
-    { status: "approved", comments: changes },
-    403,
+    { body: "Bloqué" },
+    409,
   );
   await guest.call(
     submit,
     "POST",
-    { status: "approved", comments: [{ body: "test" }, { body: "" }] },
-    400,
+    { status: "submitted", version: afterApproval.version },
+    409,
   );
-  const unchanged = await guest.call("/documents/" + d.id);
-  assert.equal(unchanged.comments.length, 1);
-  assert.equal(unchanged.decisions.length, 1);
+  await other.call(
+    submit,
+    "POST",
+    { status: "cancelled", version: afterApproval.version },
+    404,
+  );
   await guest.call(submit, "POST", {
-    status: "approved",
-    version: detail.version,
-    comments: changes,
+    status: "cancelled",
+    version: afterApproval.version,
+  });
+  assert.ok(
+    !(await admin.call("/reviews/pending")).some((r) => r.document_id === d.id),
+  );
+  assert.equal(
+    (await guest.call("/documents/" + d.id)).decisions[0].status,
+    "cancelled",
+  );
+  await guest.call(commentPath, "PATCH", { body: "Cloison corrigée" });
+  const disposableComment = await guest.call(
+    "/documents/" + d.id + "/comments",
+    "POST",
+    { body: "À supprimer" },
+  );
+  await guest.call("/comments/" + disposableComment.id, "DELETE");
+  const revised = await guest.call("/documents/" + d.id);
+  await guest.call(submit, "POST", {
+    status: "submitted",
+    version: revised.version,
   });
   const updated = await guest.call("/documents/" + d.id);
+  assert.notEqual(
+    (await admin.call("/reviews/pending")).find((r) => r.document_id === d.id)
+      .decision_id,
+    pendingReturn.decision_id,
+  );
+  assert.equal(updated.comments.length, 2);
   assert.equal(updated.comments[0].body, "Cloison corrigée");
   assert.equal(updated.comments[0].page, 2);
   assert.equal(updated.comments[0].x, 0.4);
@@ -229,36 +369,58 @@ async function run() {
   assert.equal(updated.comments[1].x, undefined);
   assert.equal(updated.comments[1].mine, 1);
   assert.equal((await impostor.call("/documents/" + d.id)).comments[1].mine, 0);
-  assert.equal((await guest.call("/projects/" + p.id)).phases.length, 1);
+  assert.notEqual(updated.version, afterApproval.version);
+  await admin.call("/settings/name", "PATCH", { name: "ValiDahDah" });
   await admin.call(
-    "/documents/" + d.id,
-    "PATCH",
-    { locked: true, version: detail.version },
+    submit,
+    "POST",
+    { status: "acknowledged", version: afterApproval.version },
     409,
   );
   await guest.call(
     submit,
     "POST",
-    { status: "approved", version: detail.version, comments: changes },
+    { status: "submitted", version: updated.version },
     409,
   );
-  await admin.call("/documents/" + d.id, "PATCH", { locked: true });
+  await guest.call(
+    submit,
+    "POST",
+    { status: "acknowledged", version: updated.version },
+    400,
+  );
+  await admin.call(submit, "POST", {
+    status: "acknowledged",
+    version: updated.version,
+    note: "Nous préparons la prochaine version.",
+  });
+  const locked = await guest.call("/documents/" + d.id);
+  assert.ok(
+    !(await admin.call("/reviews/pending")).some((r) => r.document_id === d.id),
+  );
+  assert.equal(locked.locked, 1);
+  assert.equal(locked.decisions[0].status, "acknowledged");
+  assert.equal(
+    locked.decisions[0].note,
+    "Nous préparons la prochaine version.",
+  );
+  assert.equal(
+    (await guest.call("/projects/" + p.id)).phases[0].documents[0].locked,
+    1,
+  );
   await guest.call(
     "/documents/" + d.id + "/comments",
     "POST",
     { page: 1, x: 0.1, y: 0.1, body: "Bloqué" },
     409,
   );
-  await guest.call(
-    "/documents/" + d.id + "/decisions",
-    "POST",
-    { status: "changes" },
-    409,
-  );
+  await guest.call(commentPath, "PATCH", { body: "Bloqué" }, 409);
+  await guest.call("/comments/" + general.id, "DELETE", undefined, 409);
+  await guest.call(submit, "POST", { status: "submitted" }, 409);
   await guest.call(
     submit,
     "POST",
-    { status: "changes", comments: changes },
+    { status: "cancelled", version: locked.version },
     409,
   );
   await admin.call("/documents/" + d.id + "/comments", "POST", {
@@ -267,17 +429,34 @@ async function run() {
     y: 0.15,
     body: "Remarque du studio",
   });
-  await admin.call("/comments/" + comment.id + "/resolve", "POST", {
-    resolved: true,
-  });
   doc = await admin.call("/documents/" + d.id);
   assert.equal(doc.comments[0].body, "Cloison corrigée");
-  assert.equal(doc.comments[0].resolved, 1);
-  assert.equal(doc.decisions[0].status, "approved");
-  assert.equal(doc.decisions.length, 2);
-  assert.equal(doc.decisions[1].status, "changes");
+  assert.equal(doc.decisions[0].status, "acknowledged");
+  assert.equal(doc.decisions[1].status, "submitted");
+  assert.equal(doc.decisions[2].status, "cancelled");
+  assert.equal(doc.decisions[3].status, "submitted");
+  assert.equal(doc.decisions.length, 4);
+  const firstAnnotated = Buffer.from(
+    await guest.call("/documents/" + d.id + "/annotated"),
+  );
+  assert.match(firstAnnotated.toString("latin1"), /^%PDF-/);
+  await anonymous.call(
+    "/documents/" + d.id + "/annotated",
+    "GET",
+    undefined,
+    401,
+  );
+  await other.call("/documents/" + d.id + "/annotated", "GET", undefined, 404);
   let n = await admin.call("/notifications");
-  assert.ok(n.some((x) => x.document_id === d.id && x.status === "pending"));
+  assert.ok(
+    n.some(
+      (x) =>
+        x.document_id === d.id &&
+        x.kind === "studio_response" &&
+        x.message === "Nous préparons la prochaine version." &&
+        x.status === "pending",
+    ),
+  );
   await admin.call("/documents/" + d.id, "PATCH", { locked: false });
   await admin.call("/documents/" + d.id, "PATCH", { archived: true });
   await guest.call("/documents/" + d.id, "GET", undefined, 404);
@@ -306,56 +485,208 @@ async function run() {
   let pending = await guest.call("/projects/" + p.id);
   assert.equal(pending.phases.length, 1);
   assert.deepEqual(
-    pending.phases[0].documents.map((d) => d.id),
-    [d2.id],
+    pending.phases[0].documents.map((d) => d.id).sort((a, b) => a - b),
+    [d.id, d2.id],
   );
   await admin.call("/documents/" + d2.id, "PATCH", { locked: true });
-  assert.equal((await guest.call("/projects/" + p.id)).phases.length, 0);
+  assert.ok(
+    (await guest.call("/projects/" + p.id)).phases[0].documents.every(
+      (d) => d.locked,
+    ),
+  );
   await admin.call("/documents/" + d2.id, "PATCH", { locked: false });
   assert.equal((await guest.call("/projects/" + p.id)).phases.length, 1);
   await admin.call("/documents/" + d2.id, "PATCH", { archived: true });
-  assert.equal((await guest.call("/projects/" + p.id)).phases.length, 0);
+  assert.deepEqual(
+    (await guest.call("/projects/" + p.id)).phases[0].documents.map(
+      (d) => d.id,
+    ),
+    [d.id],
+  );
   await admin.call("/documents/" + d2.id, "PATCH", { archived: false });
   assert.equal((await guest.call("/projects/" + p.id)).phases.length, 1);
   let guest2 = client();
-  await guest2.call("/login", "POST", {
-    slug: p.slug,
-    password: clientPassword,
-    name: "Autre client",
-  });
-  await admin.call(
-    "/projects/" + p.id + "/reset-password",
+  const extra = await admin.call(
+    "/projects/" + p.id + "/share-link",
     "POST",
-    { password: "court" },
-    400,
+    {},
   );
-  assert.equal((await guest.call("/projects/" + p.id)).phases.length, 1);
-  await admin.call("/projects/" + p.id + "/reset-password", "POST", {
-    password: newClientPassword,
-  });
+  await guest2.redeem(extra.link);
+  await admin.call("/projects/" + p.id + "/revoke-access", "POST", {});
   await guest.call("/projects/" + p.id, "GET", undefined, 401);
   await guest2.call("/projects/" + p.id, "GET", undefined, 401);
-  let relog = client();
-  await relog.call(
-    "/login",
+  await scanner.call("/session", "GET", undefined, 401);
+  await guest.redeem(p.link, false);
+  await guest2.redeem(extra.link, false);
+  await admin.call("/projects/" + p.id + "/share-link", "POST", {}, 409);
+  const access = await admin.call(
+    "/projects/" + p.id + "/regenerate-link",
     "POST",
-    { slug: p.slug, password: clientPassword, name: "Camille Test" },
-    401,
+    {},
   );
-  await relog.call("/login", "POST", {
-    slug: p.slug,
-    password: newClientPassword,
-    name: "Camille Test",
-  });
-  assert.equal((await relog.call("/projects/" + p.id)).slug, p.slug);
+  assert.match(access.link, /\/r\/[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(access.link, p.link);
+  let relog = client();
+  await relog.redeem(p.link, false);
+  await relog.redeem(access.link);
+  assert.equal((await relog.call("/projects/" + p.id)).id, p.id);
   let history = await admin.call("/projects/" + p.id + "/history");
-  assert.ok(
-    history.some((x) => x.action === "Mot de passe client réinitialisé"),
-  );
-  assert.ok(!JSON.stringify(history).includes(newClientPassword));
+  assert.ok(history.some((x) => x.action === "Lien client régénéré"));
+  assert.ok(!JSON.stringify(history).includes(access.link.split("/").at(-1)));
   const adminProject = await admin.call("/projects/" + p.id);
   assert.equal(adminProject.phases.length, 8);
   assert.ok(adminProject.phases[0].documents.some((doc) => doc.id === d.id));
+
+  const revisionPath = "/documents/" + d.id + "/revisions";
+  const revisionForm = () => {
+    const data = new FormData();
+    data.append(
+      "file",
+      new Blob([samplePDF()], { type: "application/pdf" }),
+      "nouveau.pdf",
+    );
+    return data;
+  };
+  await relog.call(revisionPath, "POST", revisionForm(), 403);
+  const revision = await admin.call(revisionPath, "POST", revisionForm());
+  assert.equal(revision.revision, 2);
+  await admin.call(revisionPath, "POST", revisionForm(), 409);
+  await relog.call("/documents/" + d.id, "GET", undefined, 404);
+  const previous = await admin.call("/documents/" + d.id);
+  assert.equal(previous.superseded, 1);
+  assert.equal(previous.comments.length, 3);
+  const latest = await relog.call("/documents/" + revision.id);
+  assert.equal(latest.revision, 2);
+  assert.equal(latest.root_id, d.id);
+  assert.equal(latest.comments.length, 0);
+  assert.equal(latest.decisions.length, 0);
+  const latestAdmin = await admin.call("/documents/" + revision.id);
+  assert.deepEqual(
+    latestAdmin.revisions.map((r) => r.revision),
+    [2, 1],
+  );
+  await admin.call("/documents/" + d.id, "PATCH", { archived: false }, 409);
+  await relog.call("/projects/" + p.id + "/export", "GET", undefined, 403);
+  const exported = Buffer.from(
+    await admin.call("/projects/" + p.id + "/export"),
+  );
+  assert.equal(exported.readUInt32LE(0), 0x04034b50);
+  assert.ok(exported.includes(Buffer.from("projet.json")));
+  assert.ok(exported.includes(Buffer.from("-annote.pdf")));
+  await admin.call("/documents/" + revision.id, "PATCH", { locked: true });
+
+  const disposablePhase = await admin.call(
+    "/projects/" + otherP.id + "/phases",
+    "POST",
+    { name: "Suppression test", position: 1 },
+  );
+  const uploadDisposable = () =>
+    admin.call(
+      "/phases/" + disposablePhase.id + "/documents",
+      "POST",
+      revisionForm(),
+    );
+  const disposable = await uploadDisposable();
+  const disposablePath = "/documents/" + disposable.id;
+  await other.call(disposablePath + "/comments", "POST", {
+    page: 2,
+    x: 0.3,
+    y: 0.4,
+    body: "Remarque à exporter",
+  });
+  await other.call(disposablePath + "/decisions", "POST", {
+    status: "submitted",
+  });
+  const annotated = Buffer.from(
+    await other.call(disposablePath + "/annotated"),
+  );
+  assert.match(annotated.toString("latin1"), /^%PDF-/);
+  assert.deepEqual(
+    Buffer.from(await other.call(disposablePath + "/file")),
+    samplePDF(),
+  );
+  await relog.call(disposablePath + "/annotated", "GET", undefined, 404);
+  const nextDisposable = await admin.call(
+    disposablePath + "/revisions",
+    "POST",
+    revisionForm(),
+  );
+  await other.call(
+    disposablePath,
+    "DELETE",
+    { confirmation: "SUPPRIMER" },
+    403,
+  );
+  await admin.call(disposablePath, "DELETE", { confirmation: "" }, 400);
+  assert.equal(
+    (
+      await admin.call("/documents/" + nextDisposable.id, "DELETE", {
+        confirmation: "SUPPRIMER",
+      })
+    ).pending_files,
+    0,
+  );
+  await admin.call(disposablePath, "GET", undefined, 404);
+  await admin.call("/documents/" + nextDisposable.id, "GET", undefined, 404);
+  await admin.call(disposablePath + "/annotated", "GET", undefined, 404);
+  const afterDeletion = await uploadDisposable();
+  assert.ok(afterDeletion.id > nextDisposable.id);
+  const anotherRevision = await admin.call(
+    "/documents/" + afterDeletion.id + "/revisions",
+    "POST",
+    revisionForm(),
+  );
+  await other.call(
+    "/phases/" + disposablePhase.id,
+    "DELETE",
+    { confirmation: "SUPPRIMER" },
+    403,
+  );
+  await admin.call(
+    "/phases/" + disposablePhase.id,
+    "DELETE",
+    { confirmation: "" },
+    400,
+  );
+  await admin.call(
+    "/phases/" + disposablePhase.id,
+    "DELETE",
+    { confirmation: "SUPPRIMER", empty_only: true },
+    409,
+  );
+  await admin.call("/documents/" + anotherRevision.id);
+  assert.equal(
+    (
+      await admin.call("/phases/" + disposablePhase.id, "DELETE", {
+        confirmation: "SUPPRIMER",
+      })
+    ).pending_files,
+    0,
+  );
+  assert.ok(
+    !(await admin.call("/projects/" + otherP.id)).phases.some(
+      (f) => f.id === disposablePhase.id,
+    ),
+  );
+  await admin.call("/documents/" + afterDeletion.id, "GET", undefined, 404);
+  await admin.call("/documents/" + anotherRevision.id, "GET", undefined, 404);
+  await other.call("/projects/" + otherP.id);
+  await other.call(
+    "/projects/" + otherP.id,
+    "DELETE",
+    { confirmation: "SUPPRIMER" },
+    403,
+  );
+  assert.equal(
+    (
+      await admin.call("/projects/" + otherP.id, "DELETE", {
+        confirmation: "SUPPRIMER",
+      })
+    ).pending_files,
+    0,
+  );
+  await admin.call("/projects/" + otherP.id, "GET", undefined, 404);
+  await other.call("/session", "GET", undefined, 401);
 
   await fs.writeFile(
     process.env.TEST_FIXTURE || "/tmp/validah-fixture.json",
@@ -363,11 +694,11 @@ async function run() {
       p,
       d: d2,
       adminPassword,
-      clientPassword: newClientPassword,
+      clientLink: access.link,
     }),
   );
   console.log(
-    "Tests API : OK (authentification, isolation, phases, PDF 2 pages, verrouillage, commentaires, décisions et réouverture, notes, masquage client, réinitialisation sécurisée du mot de passe, notifications, archive, mise à jour)",
+    "Tests API : OK (authentification, isolation, phases, PDF 2 pages, verrouillage, commentaires, décisions et réouverture, notes, masquage client, révocation et régénération des liens, notifications, archive, mise à jour)",
   );
 }
 if (process.argv[1]?.endsWith("smoke.mjs")) await run();

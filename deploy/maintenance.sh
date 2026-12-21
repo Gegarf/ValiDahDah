@@ -27,23 +27,19 @@ status(){
    '{status:$status,message:$message,current_version:$current,remote_version:$remote,repo:$repo,branch:"Versions stables",checked_at:$checked,release_notes:$notes}' > "$CONTROL/status.tmp"
  chmod 644 "$CONTROL/status.tmp"; mv -f "$CONTROL/status.tmp" "$CONTROL/status.json"
 }
-backup_status(){
- jq -n --arg status "$1" --arg message "$2" --arg date "$(date -u +%FT%TZ)" '{status:$status,message:$message,checked_at:$date}' > "$CONTROL/backup-status.tmp"
- chmod 644 "$CONTROL/backup-status.tmp"; mv -f "$CONTROL/backup-status.tmp" "$CONTROL/backup-status.json"
-}
 backup(){
  local suffix file
  suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
  file="$BACKUPS/backup-$(date -u +%Y%m%dT%H%M%SZ)-$suffix.tar.gz"
- backup_status running "Sauvegarde complète (base et PDF)."
  if runuser -u validahdah-go -- env DATA_DIR="$DATA" "$BASE/current/validahdah" backup "$file"; then
-   printf '%s\n' "$(date +%s)" > "$CONTROL/last-backup"
+   if ! runuser -u validahdah-go -- env DATA_DIR="$DATA" "$BASE/current/validahdah" verify-backup "$file"; then
+    runuser -u validahdah-go -- mv -- "$file" "$file.failed"
+    return 1
+   fi
    # Never follow symbolic links; only the dedicated unprivileged user can delete its old archives.
    runuser -u validahdah-go -- find "$BACKUPS" -maxdepth 1 -type f -name 'backup-*.tar.gz' -mtime "+$KEEP_BACKUP_DAYS" -delete
-   backup_status success "Sauvegarde complète disponible."
    return 0
  fi
- backup_status failed "Échec de la sauvegarde. Consultez le journal systemd."
  return 1
 }
 switch_release(){
@@ -89,18 +85,11 @@ if [[ -f "$CONTROL/installing" ]]; then
  fi
 fi
 # Signals are empty files in the application-owned data directory.
-install_requested=0; check_requested=0; backup_requested=0
+install_requested=0; check_requested=0
 [[ -f "$DATA/update-request" ]] && install_requested=1
 [[ -f "$DATA/update-check-request" ]] && check_requested=1
-[[ -f "$DATA/backup-request" ]] && backup_requested=1
-rm -f -- "$DATA/update-request" "$DATA/update-check-request" "$DATA/backup-request"
+rm -f -- "$DATA/update-request" "$DATA/update-check-request"
 now=$(date +%s)
-last_backup=$(cat "$CONTROL/last-backup" 2>/dev/null || echo 0)
-[[ "$last_backup" =~ ^[0-9]+$ ]] || last_backup=0
-did_backup=0
-if [[ -n "$installed" ]] && (( backup_requested || now-last_backup >= 86400 )); then
- if backup; then did_backup=1; elif (( install_requested )); then status failed "Installation annulée : échec de la sauvegarde."; exit 1; fi
-fi
 last_check=$(cat "$CONTROL/last-check" 2>/dev/null || echo 0)
 [[ "$last_check" =~ ^[0-9]+$ ]] || last_check=0
 if (( ! install_requested && ! check_requested && now-last_check < 600 )); then exit 0; fi
@@ -145,7 +134,7 @@ else
  mv -T "$stage" "$BASE/releases/$remote"; stage=""
 fi
 # The previous application continues serving while its SQLite/PDF backup is created.
-if [[ -n "$installed" ]] && (( ! did_backup )); then
+if [[ -n "$installed" ]]; then
  status deploying "Sauvegarde des données avant installation."
  if ! backup; then status failed "Installation annulée : sauvegarde impossible."; exit 1; fi
 fi

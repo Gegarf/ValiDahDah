@@ -7,11 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
-	"time"
+	"strings"
 )
-
-var backupName = regexp.MustCompile(`^backup-[0-9]{8}T[0-9]{6}Z(-[a-f0-9]{8})?\.tar\.gz$`)
 
 // createBackup snapshots SQLite with VACUUM INTO and archives only the immutable
 // original PDFs referenced by that snapshot (including archived documents).
@@ -22,10 +19,9 @@ func createBackup(dataDir, output string) (err error) {
 			err = fmt.Errorf("sauvegarde: %v", e)
 		}
 	}()
-	path := filepath.Join(dataDir, databaseName)
-	if _, err = os.Stat(path); err != nil {
-		return err
-	}
+	defer lockDataFiles(dataDir, false)()
+	db := openExistingDB(dataDir)
+	defer db.Close()
 	parent := filepath.Dir(output)
 	temp, err := os.MkdirTemp(parent, ".snapshot-")
 	if err != nil {
@@ -33,8 +29,6 @@ func createBackup(dataDir, output string) (err error) {
 	}
 	defer os.RemoveAll(temp)
 	snapshot := filepath.Join(temp, databaseName)
-	db := openDB(path)
-	defer db.Close()
 	// Bind the path as a parameter, so filenames are never SQL expressions.
 	run(db, "VACUUM INTO ?", snapshot)
 	snap := openDB(snapshot)
@@ -108,23 +102,76 @@ func createBackup(dataDir, output string) (err error) {
 	}
 	return nil
 }
-func (a *App) backups() []Row {
-	result := make([]Row, 0)
-	if !a.cfg.Backups {
-		return result
-	}
-	entries, err := os.ReadDir(a.cfg.BackupDir)
+
+// Test a restoration in an isolated directory; never replace live data.
+func verifyBackup(path string) (err error) {
+	defer func() {
+		if e := recover(); e != nil {
+			err = fmt.Errorf("contrôle de sauvegarde : %v", e)
+		}
+	}()
+	file, err := os.Open(path)
 	if err != nil {
-		return result
+		return err
 	}
-	for i := len(entries) - 1; i >= 0; i-- {
-		entry := entries[i]
-		if entry.Type().IsRegular() && backupName.MatchString(entry.Name()) {
-			info, err := entry.Info()
-			if err == nil {
-				result = append(result, Row{"name": entry.Name(), "size": info.Size(), "created_at": info.ModTime().UTC().Format(time.RFC3339)})
-			}
+	defer file.Close()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	temp, err := os.MkdirTemp(filepath.Dir(path), ".restore-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	must(os.Mkdir(filepath.Join(temp, "pdf"), 0700))
+	tr := tar.NewReader(gz)
+	entries := map[string]int64{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		must(err)
+		valid := h.Name == databaseName || (strings.HasPrefix(h.Name, "pdf/") && storageName.MatchString(strings.TrimPrefix(h.Name, "pdf/")))
+		if !valid || h.Typeflag != tar.TypeReg {
+			return fmt.Errorf("entrée de sauvegarde invalide")
+		}
+		if _, present := entries[h.Name]; present {
+			return fmt.Errorf("entrée de sauvegarde dupliquée")
+		}
+		out, err := os.OpenFile(filepath.Join(temp, h.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		must(err)
+		n, copyErr := io.Copy(out, tr)
+		closeErr := out.Close()
+		must(copyErr)
+		must(closeErr)
+		entries[h.Name] = n
+	}
+	_, err = io.Copy(io.Discard, gz) // verify the gzip checksum, too
+	must(err)
+	if _, ok := entries[databaseName]; !ok {
+		return fmt.Errorf("base SQLite absente")
+	}
+	db := openExistingDB(temp)
+	defer db.Close()
+	if one(db, "PRAGMA integrity_check")["integrity_check"] != "ok" || len(list(db, "PRAGMA foreign_key_check")) != 0 {
+		return fmt.Errorf("intégrité SQLite invalide")
+	}
+	docs := list(db, "SELECT storage,size,sha256 FROM documents")
+	if len(entries) != len(docs)+1 {
+		return fmt.Errorf("nombre de PDF incorrect")
+	}
+	for _, d := range docs {
+		name := "pdf/" + str(d["storage"])
+		size, ok := entries[name]
+		if !ok || size != num(d["size"]) {
+			return fmt.Errorf("PDF absent ou incomplet")
+		}
+		if pdfHash(filepath.Join(temp, name)) != str(d["sha256"]) {
+			return fmt.Errorf("empreinte PDF incorrecte")
 		}
 	}
-	return result
+	return nil
 }

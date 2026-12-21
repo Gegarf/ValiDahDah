@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, mkdir, readFile, stat } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, readFile, stat, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
@@ -57,27 +57,32 @@ try {
   const db = new DatabaseSync(join(work, "data", "validahdah-go.sqlite3"));
   try {
     assert.throws(
-      () => db.exec("UPDATE comments SET body='modifié'"),
-      /immutable comment/,
+      () => db.exec("UPDATE comments SET page=3"),
+      /immutable comment identity/,
     );
     assert.equal(
       db.prepare("SELECT body FROM comments ORDER BY id LIMIT 1").get().body,
-      "Modifier cette cloison",
+      "Cloison corrigée",
     );
-    assert.throws(
-      () => db.exec("DELETE FROM comment_revisions"),
-      /immutable revision/,
-    );
-    assert.throws(
-      () => db.exec("UPDATE comment_revisions SET body='test'"),
-      /immutable revision/,
-    );
-    assert.throws(() => db.exec("DELETE FROM comments"), /immutable comment/);
     assert.throws(
       () => db.exec("UPDATE decisions SET status='review'"),
       /immutable decision/,
     );
     assert.throws(() => db.exec("DELETE FROM audit"), /immutable audit/);
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM pending_file_deletions").get().n,
+      0,
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM purge_guard").get().n,
+      0,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+    const stored = db
+      .prepare("SELECT storage FROM documents ORDER BY storage")
+      .all()
+      .map((row) => row.storage);
+    assert.deepEqual((await readdir(join(work, "data", "pdf"))).sort(), stored);
   } finally {
     db.close();
   }
@@ -96,6 +101,18 @@ try {
     body: "{}",
   });
   assert.equal(rejected.status, 403);
+  const rejectedName = await fetch(base + "/api/settings/name", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ name: "Interdit" }),
+  });
+  assert.equal(rejectedName.status, 403);
+  const rejectedDeletion = await fetch(base + "/api/projects/1", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ confirmation: "SUPPRIMER" }),
+  });
+  assert.equal(rejectedDeletion.status, 403);
   console.log("Protection CSRF : OK");
   const fixture = JSON.parse(await readFile(env.TEST_FIXTURE, "utf8"));
   const range = await fetch(base + "/api/documents/" + fixture.d.id + "/file", {
@@ -112,31 +129,19 @@ try {
     stdio: "inherit",
   });
   assert.equal((await once(backup, "exit"))[0], 0);
+  const verify = spawn(binary, ["verify-backup", backupPath], {
+    env,
+    stdio: "inherit",
+  });
+  assert.equal((await once(verify, "exit"))[0], 0);
   assert.ok((await stat(backupPath)).size > 500);
-  const guest = await fetch(
-    base + "/api/backups/backup-20261220T000000Z.tar.gz",
-  );
-  assert.equal(guest.status, 401);
-  const downloaded = await fetch(
-    base + "/api/backups/backup-20261220T000000Z.tar.gz",
-    { headers: { Cookie: cookie } },
-  );
-  assert.equal(downloaded.status, 200);
-  assert.equal(
-    (await downloaded.arrayBuffer()).byteLength,
-    (await stat(backupPath)).size,
-  );
-  const listing = await fetch(base + "/api/settings", {
-    headers: { Cookie: cookie },
-  }).then((r) => r.json());
-  assert.equal(listing.backups.length, 1);
-  console.log("Sauvegarde complète et téléchargement protégé : OK");
+  console.log("Copie technique : OK");
   // Verify old-password check, CSRF, all admin sessions revoked, client unaffected.
-  async function signIn(password, slug, name) {
+  async function signIn(password) {
     const res = await fetch(base + "/api/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password, ...(slug ? { slug, name } : {}) }),
+      body: JSON.stringify({ password }),
     });
     if (!res.ok) return { status: res.status };
     return {
@@ -169,11 +174,20 @@ try {
   }
   const admin1 = await signIn(env.ADMIN_PASSWORD);
   const admin2 = await signIn(env.ADMIN_PASSWORD);
-  const existingClient = await signIn(
-    fixture.clientPassword,
-    fixture.p.slug,
-    "Client mot de passe test",
-  );
+  const redemption = await fetch(fixture.clientLink, { redirect: "manual" });
+  assert.equal(redemption.status, 303);
+  const clientCookie = redemption.headers
+    .getSetCookie()
+    .find((c) => c.startsWith("vali_session="))
+    .split(";")[0];
+  const sessionRes = await fetch(base + "/api/session", {
+    headers: { Cookie: clientCookie },
+  });
+  const existingClient = {
+    status: sessionRes.status,
+    cookie: clientCookie,
+    csrf: (await sessionRes.json()).csrf,
+  };
   assert.equal(existingClient.status, 200);
   const changed = "Admin-Modifie-2026!";
   await change(existingClient, env.ADMIN_PASSWORD, changed, changed, 403);

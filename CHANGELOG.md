@@ -1,5 +1,19 @@
 # Historique
 
+## 0.5.0 — Révisions, validation et confort de lecture
+- Choix des phases standard à la création du projet, ajout par sélection de leur nom et suppression définitive des phases.
+- Accès client par lien privé réutilisable pendant 30 jours, avec révocation ou régénération depuis le projet.
+- Nom du portail personnalisable depuis les paramètres administrateur, appliqué aux interfaces et notifications.
+- Téléchargement des PDF annotés avec repères natifs et note contenant la discussion et les décisions, y compris dans le ZIP du projet.
+- Suppression définitive confirmée d'un document avec toutes ses révisions ou d'un projet complet ; nettoyage des fichiers, données et accès associés, reprise après interruption et identifiants SQLite auto-incrémentés.
+- Discussion directe par commentaires généraux ou repères sur le PDF, avec modification et suppression de ses propres remarques jusqu’au verrouillage. Retour client modifiable après annulation tant que le studio n’a pas verrouillé le PDF, et retour global du studio avec notification et verrouillage en une seule action.
+- Notification visuelle des retours clients dans l’espace administrateur, avec compteur permanent et accès direct aux documents en attente de réponse.
+- Schéma initial unique avec révisions successives, empreinte SHA-256 obligatoire dès le dépôt et archivage de la révision précédente. Les bases des prototypes sont refusées sans modification.
+- Export ZIP du projet avec PDF, annotations et échanges.
+- Largeur de la colonne des commentaires ajustable à la souris et mémorisée dans le navigateur.
+- Installateur relançable, vérification du port et interdiction du mot de passe initial en réseau ; test SMTP explicite en ligne de commande.
+- SMTP configurable depuis les paramètres. Copie technique vérifiée uniquement avant mise à jour.
+
 ## 0.4.1 — Mot de passe initial
 - Mot de passe administrateur initial intégré (ValiDahDah!!), surcharge facultative via ADMIN_PASSWORD.
 - Les mots de passe existants sont conservés au redémarrage et à la mise à jour.

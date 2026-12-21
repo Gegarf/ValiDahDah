@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"math"
@@ -14,7 +16,6 @@ import (
 	"time"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
 const maxPDF = 100 * 1024 * 1024
@@ -26,16 +27,32 @@ func activePhase(q Store, f int64) Row {
 }
 func (a *App) registerDocuments(m *http.ServeMux) {
 	m.HandleFunc("POST /api/phases/{id}/documents", a.upload)
+	m.HandleFunc("POST /api/documents/{id}/revisions", a.upload)
 	m.HandleFunc("GET /api/documents/{id}/file", a.pdf)
+	m.HandleFunc("DELETE /api/documents/{id}", a.purgeDocument)
+	m.HandleFunc("GET /api/documents/{id}/annotated", a.annotatedPDF)
 	a.route(m, "GET /api/documents/{id}", a.getDocument)
 	a.route(m, "PATCH /api/documents/{id}", a.patchDoc)
 	a.route(m, "POST /api/documents/{id}/comments", a.comment)
-	a.route(m, "POST /api/comments/{id}/resolve", a.resolveComment)
+	a.route(m, "PATCH /api/comments/{id}", a.editComment)
+	a.route(m, "DELETE /api/comments/{id}", a.deleteComment)
 	a.route(m, "POST /api/documents/{id}/decisions", a.decision)
 }
 func (a *App) upload(w http.ResponseWriter, r *http.Request) {
-	f := pathID(r)
-	func() { a.mu.Lock(); defer a.mu.Unlock(); a.admin(r, true); activePhase(a.db, f) }()
+	id := pathID(r)
+	revision := r.Pattern == "POST /api/documents/{id}/revisions"
+	destination := func(q Store) (int64, Row, Row) {
+		if !revision {
+			return id, activePhase(q, id), nil
+		}
+		previous := one(q, `SELECT d.phase_id,d.name,d.archived,COALESCE(d.root_id,d.id) AS root_id,d.revision,`+supersededSQL+` AS superseded FROM documents d WHERE d.id=?`, id)
+		if num(previous["archived"]) != 0 || num(previous["superseded"]) != 0 {
+			fail(409, "Déposez la nouvelle révision depuis le dernier PDF actif.")
+		}
+		f := num(previous["phase_id"])
+		return f, activePhase(q, f), previous
+	}
+	func() { a.mu.Lock(); defer a.mu.Unlock(); a.admin(r, true); destination(a.db) }()
 	// Limit concurrent parsing, not other API operations. Stream the multipart upload to disk.
 	select {
 	case a.uploadSlot <- struct{}{}:
@@ -112,22 +129,45 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(title) == "" {
 		title = strings.TrimSuffix(filename, filepath.Ext(filename))
 	}
-	name := clean(title, 180)
+	var name string
+	if !revision {
+		name = clean(title, 180)
+	}
 	pages := countPages(r.Context(), tmp)
+	hash := pdfHash(tmp)
 	// Recheck the session and destination after the upload and CPU-bound validation.
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	u := a.admin(r, true)
-	p := activePhase(a.db, f)
+	f, p, previous := destination(a.db)
+	if previous != nil {
+		name = str(previous["name"])
+	}
 	must(os.Rename(tmp, dest))
 	result := transact(a.db, func(q Store) any {
-		d := insert(q, "INSERT INTO documents(phase_id,name,storage,pages,size,created_at) VALUES(?,?,?,?,?,?)", f, name, storage, pages, size, now())
+		var root any
+		number := int64(1)
+		if previous != nil {
+			root, number = num(previous["root_id"]), num(previous["revision"])+1
+			run(q, "UPDATE documents SET locked=1,archived=1 WHERE id=?", id)
+		}
+		d := insert(q, "INSERT INTO documents(phase_id,root_id,revision,name,storage,pages,size,sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?)", f, root, number, name, storage, pages, size, hash, now())
 		run(q, "INSERT INTO notifications(project_id,document_id,email,created_at) VALUES(?,?,?,?)", p["project_id"], d, p["email"], now())
-		audit(q, p["project_id"], u.Name, "PDF ajouté", name)
-		return Row{"id": d, "name": name, "pages": pages}
+		audit(q, p["project_id"], u.Name, "PDF ajouté", fmt.Sprintf("%s — Révision %02d", name, number))
+		return Row{"id": d, "name": name, "pages": pages, "revision": number}
 	})
 	stored = true
 	respond(w, 200, result)
+}
+
+func pdfHash(path string) string {
+	f, err := os.Open(path)
+	must(err)
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	must(err)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 type limitWriter struct {
@@ -154,9 +194,7 @@ func countPages(ctx context.Context, path string) int {
 	}
 	_, err = f.Seek(0, 0)
 	must(err)
-	model.ConfigPath = "disable"
-	conf := model.NewDefaultConfiguration()
-	conf.ValidationMode = model.ValidationRelaxed
+	conf := pdfConfiguration()
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	pdf, err := api.ReadAndValidate(ctx, f, conf)
@@ -197,6 +235,10 @@ func (a *App) getDocument(w http.ResponseWriter, r *http.Request) any {
 	access := docAccess(a.db, s, d)
 	result := one(a.db, "SELECT d.id,d.name,d.pages,d.size,d.created_at,d.locked,d.archived,d.phase_id,f.name AS phase_name,p.name AS project_name FROM documents d JOIN phases f ON f.id=d.phase_id JOIN projects p ON p.id=f.project_id WHERE d.id=?", d)
 	result["project_id"] = access["project_id"]
+	result["revision"], result["root_id"], result["superseded"] = access["revision"], access["root_id"], access["superseded"]
+	if s.Role == "admin" {
+		result["revisions"] = list(a.db, docSummarySQL+" WHERE id=? OR root_id=? ORDER BY d.revision DESC", access["root_id"], access["root_id"])
+	}
 	result["comments"] = documentComments(a.db, d, s, reviewerKey(r, s))
 	result["version"] = reviewVersion(a.db, d)
 	result["decisions"] = list(a.db, "SELECT * FROM decisions WHERE document_id=? ORDER BY id DESC", d)
@@ -204,8 +246,12 @@ func (a *App) getDocument(w http.ResponseWriter, r *http.Request) any {
 }
 func (a *App) patchDoc(w http.ResponseWriter, r *http.Request) any {
 	s, d, b := a.admin(r, true), pathID(r), body(w, r)
-	p := docAccess(a.db, s, d)["project_id"]
+	access := docAccess(a.db, s, d)
+	p := access["project_id"]
 	return transact(a.db, func(q Store) any {
+		if num(access["superseded"]) != 0 {
+			fail(409, "Cette ancienne révision est conservée dans l’historique.")
+		}
 		if v, ok := b["name"]; ok {
 			run(q, "UPDATE documents SET name=? WHERE id=?", clean(v, 180), d)
 		}
@@ -214,7 +260,7 @@ func (a *App) patchDoc(w http.ResponseWriter, r *http.Request) any {
 			if lock == 1 {
 				checkVersion(q, d, b)
 			}
-			run(q, "UPDATE documents SET locked=? WHERE id=?", lock, d)
+			run(q, "UPDATE documents SET locked=?,review_version=review_version+1 WHERE id=?", lock, d)
 			action := "PDF déverrouillé"
 			if lock == 1 {
 				action = "PDF verrouillé"
@@ -229,7 +275,7 @@ func (a *App) patchDoc(w http.ResponseWriter, r *http.Request) any {
 			if first(q, "SELECT 1 FROM phases WHERE id=? AND project_id=? AND archived=0", f, p) == nil {
 				bad("Phase invalide.")
 			}
-			run(q, "UPDATE documents SET phase_id=? WHERE id=?", f, d)
+			run(q, "UPDATE documents SET phase_id=? WHERE id=? OR root_id=?", f, access["root_id"], access["root_id"])
 		}
 		audit(q, p, s.Name, "Document modifié", fmt.Sprintf("Document %d", d))
 		return ok()
@@ -252,14 +298,10 @@ func reviewerKey(r *http.Request, s Session) string {
 }
 
 func documentComments(q Store, d int64, s Session, key string) []Row {
-	rows := list(q, `SELECT m.id,m.document_id,m.page,m.x,m.y,m.author,m.role,m.created_at,
- COALESCE(v.body,m.body) AS body, v.created_at AS edited_at,
- COALESCE(r.resolved,0) AS resolved, ROW_NUMBER() OVER(ORDER BY m.id) AS number,
- EXISTS(SELECT 1 FROM comment_owners o WHERE o.comment_id=m.id AND o.owner_hash=?
- AND m.role='client' AND m.author=? AND ?='client') AS mine
- FROM comments m LEFT JOIN resolutions r ON r.comment_id=m.id
- LEFT JOIN comment_revisions v ON v.id=(SELECT MAX(id) FROM comment_revisions WHERE comment_id=m.id)
- WHERE m.document_id=? ORDER BY m.id`, key, s.Name, s.Role, d)
+	rows := list(q, `SELECT m.id,m.document_id,m.page,m.x,m.y,m.author,m.role,m.created_at,m.body,m.edited_at,
+ ROW_NUMBER() OVER(ORDER BY m.id) AS number,
+ CASE WHEN m.role=? AND (m.role='admin' OR (m.owner_hash=? AND m.author=?)) THEN 1 ELSE 0 END AS mine
+ FROM comments m WHERE m.document_id=? ORDER BY m.id`, s.Role, key, s.Name, d)
 	for _, row := range rows {
 		if num(row["page"]) == 0 {
 			delete(row, "x")
@@ -269,83 +311,71 @@ func documentComments(q Store, d int64, s Session, key string) []Row {
 	return rows
 }
 
-// Le couple identifie la dernière transmission et les ajouts directs du studio.
+// Every change advances the version, even when a remark is removed.
 func reviewVersion(q Store, d int64) string {
-	row := one(q, `SELECT (SELECT COALESCE(MAX(id),0) FROM decisions WHERE document_id=?) AS decision,
- (SELECT COALESCE(MAX(id),0) FROM comments WHERE document_id=?) AS comment`, d, d)
-	return fmt.Sprintf("%d-%d", row["decision"], row["comment"])
+	return fmt.Sprint(one(q, "SELECT review_version FROM documents WHERE id=?", d)["review_version"])
 }
 func checkVersion(q Store, d int64, b Row) {
 	if version, ok := b["version"]; ok && version != reviewVersion(q, d) {
 		fail(409, "La relecture a changé. Actualisez le document avant de continuer.")
 	}
 }
+func touchReview(q Store, d int64) {
+	run(q, "UPDATE documents SET review_version=review_version+1 WHERE id=?", d)
+}
 
 func addComment(q Store, s Session, key string, d int64, access, b Row) int64 {
-	// La page 0 désigne une remarque générale dans le schéma historique NOT NULL.
 	var page int64
-	var x, y float64
+	var x, y any
 	location := "ensemble du document"
 	if b["page"] != nil || b["x"] != nil || b["y"] != nil {
 		page = integer(b["page"], 1, num(access["pages"]))
 		x, y = coordinate(b["x"]), coordinate(b["y"])
 		location = fmt.Sprintf("page %d", page)
 	}
-	c := insert(q, "INSERT INTO comments(document_id,page,x,y,body,author,role,created_at) VALUES(?,?,?,?,?,?,?,?)", d, page, x, y, clean(b["body"], 6000), s.Name, s.Role, now())
+	var owner any
 	if s.Role == "client" {
-		run(q, "INSERT INTO comment_owners VALUES(?,?)", c, key)
+		owner = key
 	}
+	c := insert(q, "INSERT INTO comments(document_id,page,x,y,body,author,role,owner_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", d, page, x, y, clean(b["body"], 6000), s.Name, s.Role, owner, now())
+	touchReview(q, d)
 	audit(q, access["project_id"], s.Name, "Remarque ajoutée", fmt.Sprintf("Document %d, %s, remarque %d", d, location, c))
 	return c
-}
-
-func saveReviewComments(q Store, s Session, key string, d int64, access Row, value any) {
-	if value == nil {
-		return
-	}
-	changes, ok := value.([]any)
-	if !ok || len(changes) > 200 {
-		bad("Liste de remarques invalide (200 maximum).")
-	}
-	for _, change := range changes {
-		b, ok := change.(map[string]any)
-		if !ok {
-			bad("Remarque invalide.")
-		}
-		if b["id"] == nil {
-			addComment(q, s, key, d, access, b)
-			continue
-		}
-		id := integer(b["id"], 1, 9007199254740991)
-		if s.Role != "client" || first(q, `SELECT 1 FROM comments m JOIN comment_owners o ON o.comment_id=m.id
-   WHERE m.id=? AND m.document_id=? AND m.role='client' AND m.author=? AND o.owner_hash=?`, id, d, s.Name, key) == nil {
-			forbidden()
-		}
-		run(q, "INSERT INTO comment_revisions(comment_id,body,created_at) VALUES(?,?,?)", id, clean(b["body"], 6000), now())
-		run(q, "UPDATE resolutions SET resolved=0,updated_at=? WHERE comment_id=? AND resolved=1", now(), id)
-		audit(q, access["project_id"], s.Name, "Remarque modifiée", fmt.Sprintf("Document %d, remarque %d", d, id))
-	}
 }
 
 func (a *App) comment(w http.ResponseWriter, r *http.Request) any {
 	s, d, b := a.auth(r, true), pathID(r), body(w, r)
 	return transact(a.db, func(q Store) any {
-		access := reviewAccess(q, s, d)
+		access := commentAccess(q, s, d)
 		return Row{"id": addComment(q, s, reviewerKey(r, s), d, access, b)}
 	})
 }
-func (a *App) resolveComment(w http.ResponseWriter, r *http.Request) any {
-	s, c, b := a.admin(r, true), pathID(r), body(w, r)
-	resolved := boolean(b["resolved"])
+func editableComment(q Store, s Session, key string, c int64) (int64, Row) {
+	comment := one(q, "SELECT document_id,role,author,owner_hash FROM comments WHERE id=?", c)
+	d := num(comment["document_id"])
+	access := commentAccess(q, s, d)
+	if str(comment["role"]) != s.Role || (s.Role == "client" && (str(comment["author"]) != s.Name || str(comment["owner_hash"]) != key)) {
+		forbidden()
+	}
+	return d, access
+}
+func (a *App) editComment(w http.ResponseWriter, r *http.Request) any {
+	s, c, b := a.auth(r, true), pathID(r), body(w, r)
 	return transact(a.db, func(q Store) any {
-		d := num(one(q, "SELECT document_id FROM comments WHERE id=?", c)["document_id"])
-		p := docAccess(q, s, d)["project_id"]
-		run(q, "INSERT INTO resolutions VALUES(?,?,?) ON CONFLICT(comment_id) DO UPDATE SET resolved=excluded.resolved,updated_at=excluded.updated_at", c, resolved, now())
-		action := "Remarque réouverte"
-		if resolved == 1 {
-			action = "Remarque traitée"
-		}
-		audit(q, p, s.Name, action, fmt.Sprintf("Remarque %d", c))
+		d, access := editableComment(q, s, reviewerKey(r, s), c)
+		run(q, "UPDATE comments SET body=?,edited_at=? WHERE id=?", clean(b["body"], 6000), now(), c)
+		touchReview(q, d)
+		audit(q, access["project_id"], s.Name, "Remarque modifiée", fmt.Sprintf("Document %d, remarque %d", d, c))
+		return ok()
+	})
+}
+func (a *App) deleteComment(w http.ResponseWriter, r *http.Request) any {
+	s, c := a.auth(r, true), pathID(r)
+	return transact(a.db, func(q Store) any {
+		d, access := editableComment(q, s, reviewerKey(r, s), c)
+		run(q, "DELETE FROM comments WHERE id=?", c)
+		touchReview(q, d)
+		audit(q, access["project_id"], s.Name, "Remarque supprimée", fmt.Sprintf("Document %d, remarque %d", d, c))
 		return ok()
 	})
 }
@@ -353,18 +383,44 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) any {
 	s, d, b := a.auth(r, true), pathID(r), body(w, r)
 	return transact(a.db, func(q Store) any {
 		access := reviewAccess(q, s, d)
+		if num(access["superseded"]) != 0 {
+			fail(409, "Cette ancienne révision est conservée dans l’historique.")
+		}
 		status := str(b["status"])
-		if status != "approved" && status != "changes" && !(s.Role == "admin" && status == "review") {
+		if (s.Role == "client" && status != "submitted" && status != "cancelled") || (s.Role == "admin" && status != "acknowledged") {
 			bad("Décision invalide.")
 		}
+		if s.Role == "admin" && (b["version"] == nil || num(access["locked"]) != 0) {
+			fail(409, "Actualisez ou déverrouillez la relecture avant de répondre.")
+		}
 		checkVersion(q, d, b)
-		saveReviewComments(q, s, reviewerKey(r, s), d, access, b["comments"])
-		run(q, "INSERT INTO decisions(document_id,status,author,role,created_at,note) VALUES(?,?,?,?,?,?)", d, status, s.Name, s.Role, now(), optionalText(b["note"], 4000))
-		action := "Modifications demandées"
-		if status == "approved" {
-			action = "Validation"
-		} else if status == "review" {
-			action = "Remise en relecture"
+		if s.Role == "client" {
+			pending := str(access["status"]) == "submitted"
+			if status == "submitted" && pending {
+				fail(409, "La relecture a déjà été envoyée.")
+			}
+			if status == "cancelled" && (!pending || b["version"] == nil) {
+				fail(409, "Actualisez la relecture. Aucun retour à annuler ou version manquante.")
+			}
+		}
+		note := optionalText(b["note"], 4000)
+		if status == "acknowledged" && note == "" {
+			note = "Vos remarques ont été prises en compte par le studio."
+		}
+		run(q, "INSERT INTO decisions(document_id,status,author,role,created_at,note) VALUES(?,?,?,?,?,?)", d, status, s.Name, s.Role, now(), note)
+		touchReview(q, d)
+		action := "Relecture envoyée"
+		if status == "cancelled" {
+			action = "Retour client annulé"
+		}
+		if status == "acknowledged" {
+			if num(access["archived"]) != 0 {
+				fail(409, "Ce document est archivé.")
+			}
+			run(q, "UPDATE documents SET locked=1 WHERE id=?", d)
+			p := activePhase(q, num(access["phase_id"]))
+			run(q, "INSERT INTO notifications(project_id,document_id,email,kind,message,created_at) VALUES(?,?,?,?,?,?)", access["project_id"], d, p["email"], "studio_response", note, now())
+			action = "Retour du studio et verrouillage"
 		}
 		audit(q, access["project_id"], s.Name, action, fmt.Sprintf("Document %d", d))
 		return ok()

@@ -6,7 +6,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 )
+
+const defaultPortalName = "ValiDahDah"
+
+func portalName(q Store) string {
+	if row := first(q, "SELECT value FROM settings WHERE key='portal_name'"); row != nil && str(row["value"]) != "" {
+		return str(row["value"])
+	}
+	return defaultPortalName
+}
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 func marker(path string) {
@@ -30,6 +41,20 @@ func (a *App) controlStatus(path string) Row {
 }
 func (a *App) registerSettings(m *http.ServeMux) {
 	a.route(m, "POST /api/admin/password", a.changeAdminPassword)
+	a.route(m, "GET /api/settings/smtp", a.getSMTP)
+	a.route(m, "PATCH /api/settings/smtp", a.saveSMTP)
+	a.route(m, "PATCH /api/settings/name", func(w http.ResponseWriter, r *http.Request) any {
+		s := a.admin(r, true)
+		name := clean(body(w, r)["name"], 80)
+		if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			bad("Le nom doit tenir sur une seule ligne.")
+		}
+		return transact(a.db, func(q Store) any {
+			run(q, "INSERT INTO settings(key,value) VALUES('portal_name',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", name)
+			audit(q, nil, s.Name, "Nom du portail modifié", name)
+			return Row{"name": name}
+		})
+	})
 	a.route(m, "GET /api/notifications", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, false)
 		return list(a.db, "SELECT n.*,p.name AS project_name,d.name AS document_name FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id ORDER BY n.id DESC LIMIT 100")
@@ -41,7 +66,7 @@ func (a *App) registerSettings(m *http.ServeMux) {
 	})
 	a.route(m, "GET /api/settings", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, false)
-		return Row{"version": version, "public_url": a.cfg.PublicURL, "smtp_configured": a.cfg.SMTPHost != "", "updates_enabled": a.cfg.Updates, "update_pending": exists(filepath.Join(a.cfg.DataDir, "update-request")), "check_pending": exists(filepath.Join(a.cfg.DataDir, "update-check-request")), "update_status": a.controlStatus(a.cfg.StatusPath), "backup_enabled": a.cfg.Backups, "backup_pending": exists(filepath.Join(a.cfg.DataDir, "backup-request")), "backup_status": a.controlStatus(filepath.Join(filepath.Dir(a.cfg.StatusPath), "backup-status.json")), "backups": a.backups()}
+		return Row{"version": version, "portal_name": portalName(a.db), "public_url": a.cfg.PublicURL, "smtp_configured": a.cfg.smtpSettings().Host != "", "updates_enabled": a.cfg.Updates, "update_pending": exists(filepath.Join(a.cfg.DataDir, "update-request")), "check_pending": exists(filepath.Join(a.cfg.DataDir, "update-check-request")), "update_status": a.controlStatus(a.cfg.StatusPath)}
 	})
 	a.route(m, "POST /api/update/check", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, true)
@@ -59,32 +84,5 @@ func (a *App) registerSettings(m *http.ServeMux) {
 		marker(filepath.Join(a.cfg.DataDir, "update-request"))
 		audit(a.db, nil, s.Name, "Mise à jour demandée", "Le superviseur externe contrôle les publications GitHub.")
 		return ok()
-	})
-	a.route(m, "POST /api/backups", func(w http.ResponseWriter, r *http.Request) any {
-		s := a.admin(r, true)
-		if !a.cfg.Backups {
-			bad("Les sauvegardes supervisées ne sont pas activées.")
-		}
-		marker(filepath.Join(a.cfg.DataDir, "backup-request"))
-		audit(a.db, nil, s.Name, "Sauvegarde demandée", "Sauvegarde complète")
-		return ok()
-	})
-	m.HandleFunc("GET /api/backups/{name}", func(w http.ResponseWriter, r *http.Request) {
-		func() { a.mu.Lock(); defer a.mu.Unlock(); a.admin(r, false) }()
-		name := r.PathValue("name")
-		if !a.cfg.Backups || !backupName.MatchString(name) {
-			missing()
-		}
-		path := filepath.Join(a.cfg.BackupDir, name)
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			missing()
-		}
-		file, err := os.Open(path)
-		must(err)
-		defer file.Close()
-		w.Header().Set("Content-Type", "application/gzip")
-		w.Header().Set("Content-Disposition", "attachment; filename="+name)
-		http.ServeContent(w, r, name, info.ModTime(), file)
 	})
 }

@@ -12,10 +12,10 @@ ARCH=amd64
 KEEP_BACKUP_DAYS=14
 EOT
 export MOCK_DIR="$tmp" PATH="$tmp/bin:$PATH"
-mkdir -p "$tmp/base/releases/v0.4.0"
-echo 0.4.0 > "$tmp/base/releases/v0.4.0/validahdah"; chmod +x "$tmp/base/releases/v0.4.0/validahdah"
-ln -s "$tmp/base/releases/v0.4.0" "$tmp/base/current"
-echo v0.4.1 > "$tmp/remote"
+mkdir -p "$tmp/base/releases/v0.5.0"
+echo 0.5.0 > "$tmp/base/releases/v0.5.0/validahdah"; chmod +x "$tmp/base/releases/v0.5.0/validahdah"
+ln -s "$tmp/base/releases/v0.5.0" "$tmp/base/current"
+echo v0.5.1 > "$tmp/remote"
 cat > "$tmp/bin/curl" <<'EOT'
 #!/bin/bash
 set -e
@@ -42,10 +42,15 @@ cat > "$tmp/bin/runuser" <<'EOT'
 set -e
 if [[ "$*" == *" backup "* ]]; then
   printf 'backup\n' > "${@: -1}"
+elif [[ "$*" == *" verify-backup "* ]]; then
+  [[ ! -e "$MOCK_DIR/bad-backup" ]]
 elif [[ "${@: -1}" == "--version" ]]; then
   cat "${@: -2:1}"
 elif [[ "$*" == *" find "* ]]; then
   exit 0
+elif [[ "${4:-}" =~ ^(mktemp|cp|sha256sum|mv|rm)$ ]]; then
+  shift 3
+  exec "$@"
 else
   exit 1
 fi
@@ -70,22 +75,23 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*
 touch "$tmp/data/update-check-request"; bash "$tmp/maintenance.sh"
 grep -q '"status": "available"' "$tmp/control/status.json"
-[[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.4.0 ]]
-[[ -n "$(find "$tmp/backups" -type f)" ]]
+[[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.5.0 ]]
+[[ -z "$(find "$tmp/backups" -type f)" ]]
 touch "$tmp/data/update-request"; bash "$tmp/maintenance.sh"
 grep -q '"status": "success"' "$tmp/control/status.json"
-[[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.4.1 ]]
-echo v0.4.2 > "$tmp/remote"; echo v0.4.2 > "$tmp/fail-tag"
+[[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.5.1 ]]
+echo v0.5.2 > "$tmp/remote"; echo v0.5.2 > "$tmp/fail-tag"
 touch "$tmp/data/update-request"
 if bash "$tmp/maintenance.sh"; then echo "L'installation simulée devait échouer"; exit 1; fi
 grep -q '"status": "failed"' "$tmp/control/status.json"
-[[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.4.1 ]]
+[[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.5.1 ]]
 rm "$tmp/fail-tag"
-echo v0.4.3 > "$tmp/remote"; touch "$tmp/bad-hash" "$tmp/data/update-request"
+echo v0.5.3 > "$tmp/remote"; touch "$tmp/bad-hash" "$tmp/data/update-request"
 if bash "$tmp/maintenance.sh"; then echo "La vérification SHA devait échouer"; exit 1; fi
-[[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.4.1 ]]
+[[ "$(/usr/bin/readlink "$tmp/base/current")" == */v0.5.1 ]]
 grep -q '"status": "failed"' "$tmp/control/status.json"
 rm "$tmp/bad-hash"
-touch "$tmp/data/backup-request"; bash "$tmp/maintenance.sh"
-grep -q '"status": "success"' "$tmp/control/backup-status.json"
-echo "Superviseur : OK (versions stables, sauvegarde quotidienne et à la demande, SHA-256, installation et retour arrière)"
+touch "$tmp/bad-backup" "$tmp/data/update-request"
+if bash "$tmp/maintenance.sh"; then exit 1; fi
+[[ -n "$(find "$tmp/backups" -name '*.failed')" ]]
+echo "Superviseur : OK (copie avant mise à jour, SHA-256 et retour arrière)"

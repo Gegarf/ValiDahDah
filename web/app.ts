@@ -2,8 +2,8 @@ import type {
   Auth,
   Project,
   ProjectSummary,
+  ReviewAlert,
   Phase,
-  DocumentSummary,
   Doc,
   Audit,
   Notification,
@@ -33,6 +33,30 @@ function $(s: string): HTMLElement {
 }
 const app = $("#app"),
   dialog = $("#dialog");
+const defaultPortalName = "ValiDahDah";
+let portalName =
+  document.querySelector<HTMLMetaElement>('meta[name="portal-name"]')
+    ?.content || defaultPortalName;
+let commentWidth = 340;
+try {
+  const saved = JSON.parse(
+    localStorage.getItem("validahdah-display") || "null",
+  );
+  if (
+    saved &&
+    Number.isInteger(saved.width) &&
+    saved.width >= 260 &&
+    saved.width <= 640
+  )
+    commentWidth = saved.width;
+} catch {}
+function applyCommentWidth() {
+  document.documentElement.style.setProperty(
+    "--remark-width",
+    commentWidth + "px",
+  );
+}
+applyCommentWidth();
 const state: State = {
   auth: null,
   projects: [],
@@ -48,6 +72,8 @@ const state: State = {
   renderToken: 0,
   renderTask: null,
 };
+let reviewAlerts: ReviewAlert[] = [];
+let reviewPoll = false;
 const es = (s: unknown) =>
   String(s ?? "").replace(
     /[&<>"']/g,
@@ -67,11 +93,13 @@ const paths = {
     '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
   settings:
     '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',
   logout:
     '<path d="M10 17l5-5-5-5m5 5H3m10-9h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/>',
   search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
   file: '<path d="M6 3h8l4 4v14H6zM14 3v5h5M9 13h6m-6 4h6"/>',
   message:
@@ -94,6 +122,7 @@ const paths = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   archive:
     '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8M9 12h6"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
   refresh:
     '<path d="M20 6v6h-6M4 18v-6h6M4 12A8 8 0 0 1 18 6l2 6M20 12A8 8 0 0 1 6 18l-2-6"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
@@ -121,8 +150,24 @@ function btn(action: string, label: string, ic = "", cls = "", extra = "") {
     "</button>"
   );
 }
-function brand() {
-  return '<div class="brand"><img src="/assets/dahdahstudio_logo.png" class="studio-logo" alt="DahDah studio"><span class="brand-name">Vali<span>DahDah</span><span class="brand-sub">Espace de validation</span></span></div>';
+function brand(home = false) {
+  const name =
+    portalName === defaultPortalName
+      ? "Vali<span>DahDah</span>"
+      : es(portalName);
+  return (
+    (home
+      ? '<a class="brand" href="' +
+        (isAdmin() ? "/" : "/projet") +
+        '" data-action="' +
+        (isAdmin() ? "dashboard" : "client-home") +
+        '" title="Retour à l’accueil" aria-label="Retour à l’accueil">'
+      : '<div class="brand">') +
+    '<img src="/assets/dahdahstudio_logo.png" class="studio-logo" alt="DahDah studio"><span class="brand-name">' +
+    name +
+    '<span class="brand-sub">Espace de validation</span></span>' +
+    (home ? "</a>" : "</div>")
+  );
 }
 function date(s: string | undefined) {
   return s
@@ -142,11 +187,6 @@ function dateOnly(s: string) {
 function count(n: number, s: string, p = s + "s") {
   return n + " " + (n === 1 ? s : p);
 }
-function bytes(n: number) {
-  return n > 1048576
-    ? (n / 1048576).toFixed(1) + " Mo"
-    : Math.ceil(n / 1024) + " Ko";
-}
 function initials(s: string) {
   return String(s || "D")
     .trim()
@@ -159,8 +199,9 @@ function initials(s: string) {
 function pill(status: string) {
   let labels: Record<string, string> = {
     review: "À réviser",
-    approved: "Validé",
-    changes: "Modifications demandées",
+    submitted: "Retour envoyé",
+    cancelled: "Retour annulé",
+    acknowledged: "Retour du studio",
     locked: "Verrouillé",
     archived: "Archivé",
     sent: "Envoyé",
@@ -182,6 +223,87 @@ function toast(text: string) {
   el.classList.add("show");
   clearTimeout(timer);
   timer = setTimeout(() => el.classList.remove("show"), 4000);
+}
+async function refreshReviewAlerts() {
+  const notice = $("#reviewAlerts");
+  if (!isAdmin()) {
+    reviewAlerts = [];
+    notice.hidden = true;
+    notice.innerHTML = "";
+    return;
+  }
+  if (reviewPoll) return;
+  reviewPoll = true;
+  const session = state.auth;
+  try {
+    const next = await api<ReviewAlert[]>("/reviews/pending");
+    if (state.auth !== session || !isAdmin()) return;
+    const fresh = next.filter(
+      (r) => !reviewAlerts.some((old) => old.decision_id === r.decision_id),
+    );
+    const changed =
+      next.map((r) => r.decision_id).join() !==
+      reviewAlerts.map((r) => r.decision_id).join();
+    reviewAlerts = next;
+    notice.hidden = next.length === 0;
+    if (changed)
+      notice.innerHTML = next.length
+        ? btn(
+            "review-alerts",
+            count(next.length, "retour client", "retours clients"),
+            "bell",
+            "review-alert-button",
+          )
+        : "";
+    if (changed && state.view === "dashboard" && $("#projectsList"))
+      renderProjects($("#projectSearch").value);
+    if (fresh.length)
+      toast(
+        fresh.length === 1
+          ? fresh[0].client_name +
+              " a validé sa relecture — " +
+              fresh[0].document_name
+          : count(
+              fresh.length,
+              "nouveau retour client",
+              "nouveaux retours clients",
+            ) + ".",
+      );
+  } catch {
+  } finally {
+    reviewPoll = false;
+  }
+}
+function reviewAlertsModal() {
+  modal(
+    "Retours clients",
+    '<div class="stack">' +
+      reviewAlerts
+        .map(
+          (r) =>
+            '<div class="details"><strong>' +
+            es(r.project_name) +
+            "</strong><p>" +
+            es(r.document_name) +
+            " · R" +
+            String(r.revision).padStart(2, "0") +
+            "</p><small>" +
+            es(r.client_name) +
+            " · " +
+            date(r.submitted_at) +
+            '</small><div class="row">' +
+            btn(
+              "open-alert-doc",
+              "Ouvrir la relecture",
+              "file",
+              "small",
+              'data-id="' + r.document_id + '"',
+            ) +
+            "</div></div>",
+        )
+        .join("") +
+      "</div>",
+  );
 }
 async function api<T = { ok: boolean }>(
   url: string,
@@ -216,17 +338,8 @@ async function api<T = { ok: boolean }>(
 function isAdmin() {
   return state.auth?.role === "admin";
 }
-function password() {
-  return (
-    "VD-" +
-    Array.from(crypto.getRandomValues(new Uint8Array(15)), (x) =>
-      (x % 36).toString(36),
-    ).join("")
-  );
-}
-function slug() {
-  let m = location.pathname.match(/^\/p\/([^/]+)$/);
-  return m?.[1] || null;
+function clientPage() {
+  return location.pathname === "/projet";
 }
 function copy(txt: string) {
   if (navigator.clipboard && window.isSecureContext)
@@ -245,23 +358,27 @@ function copy(txt: string) {
   else window.prompt("Copiez ce texte :", txt);
 }
 function loginPage() {
+  void refreshReviewAlerts();
   state.view = "login";
+  if (clientPage()) {
+    app.innerHTML =
+      '<div class="login"><div class="login-left">' +
+      brand() +
+      '<section class="login-form"><div class="eyebrow">Votre espace projet</div><h1>Accès au projet</h1><p>Votre lien a expiré, a été révoqué ou votre session est terminée. Ouvrez votre lien privé reçu par e-mail ou demandez-en un nouveau au studio.</p></section></div></div>';
+    return;
+  }
   app.innerHTML =
     '<div class="login"><div class="login-left">' +
     brand() +
     '<section class="login-form"><div class="eyebrow">' +
-    (slug() ? "Votre espace projet" : "Espace administration") +
+    "Espace administration" +
     "</div><h1>" +
-    (slug() ? "Votre projet, ensemble." : "Bienvenue au studio.") +
+    "Bienvenue au studio." +
     "</h1><p>" +
-    (slug()
-      ? "Accédez aux documents partagés par DahDah Studio, commentez directement les plans et validez les étapes."
-      : "Connectez-vous pour partager vos documents et recueillir les validations de vos clients.") +
+    "Connectez-vous pour partager vos documents et recueillir les validations de vos clients." +
     '</p><form class="form" id="loginForm">' +
-    (slug()
-      ? '<label>Votre nom<input name="name" autocomplete="name" placeholder="Prénom et nom" required maxlength="100"></label>'
-      : "") +
-    '<label>Mot de passe<input name="password" type="password" autocomplete="current-password" required placeholder="Saisissez le mot de passe"></label><div class="error"></div><button class="btn primary" type="submit">Accéder ' +
+    '<label>Mot de passe<input name="password" type="password" autocomplete="current-password" required placeholder="Saisissez le mot de passe"></label>' +
+    '<div class="error"></div><button class="btn primary" type="submit">Accéder ' +
     icon("chevron") +
     '</button></form></section><small>© DahDah Studio · Accès réservé</small></div><aside class="login-art"><div class="geometry"></div><div class="art-block"><div class="eyebrow" style="color:#a1732c;margin-bottom:16px">Relecture de projet</div><h2>Chaque détail compte.</h2><p>Un espace dédié aux échanges autour de vos documents, de l’esquisse à la réception.</p></div></aside></div>';
   $("#loginForm").onsubmit = async (e) => {
@@ -270,16 +387,8 @@ function loginPage() {
       b = form.querySelector("button")!;
     b.disabled = true;
     try {
-      state.auth = await api<Auth>("/login", "POST", {
-        password: (form.elements.namedItem("password") as HTMLInputElement)
-          .value,
-        ...(slug()
-          ? {
-              slug: slug(),
-              name: (form.elements.namedItem("name") as HTMLInputElement).value,
-            }
-          : {}),
-      });
+      const data = Object.fromEntries(new FormData(form));
+      state.auth = await api<Auth>("/login", "POST", data);
       await start();
     } catch (e) {
       form.querySelector(".error")!.textContent = (e as Error).message;
@@ -291,7 +400,7 @@ function shell(content: string, crumb = "", view = "dashboard") {
   state.view = view;
   app.innerHTML =
     '<div class="shell"><aside class="sidebar">' +
-    brand() +
+    brand(true) +
     '<nav><div class="side-label">ESPACE DE TRAVAIL</div>' +
     (isAdmin()
       ? ["dashboard", "notifications", "settings"]
@@ -362,11 +471,7 @@ async function dashboard() {
           active.reduce((a, p) => a + p.documents, 0),
           "file",
         ],
-        [
-          "Remarques à traiter",
-          active.reduce((a, p) => a + p.comments, 0),
-          "message",
-        ],
+        ["Remarques", active.reduce((a, p) => a + p.comments, 0), "message"],
       ] as [string, number, string][]
     )
       .map(
@@ -405,6 +510,16 @@ function renderProjects(q = "") {
             es(p.name) +
             "</h3>" +
             (p.archived ? pill("archived") : "") +
+            (reviewAlerts.some((r) => r.project_id === p.id)
+              ? '<span class="review-project-badge">' +
+                icon("bell") +
+                count(
+                  reviewAlerts.filter((r) => r.project_id === p.id).length,
+                  "retour client",
+                  "retours clients",
+                ) +
+                "</span>"
+              : "") +
             '</div><p class="muted">' +
             es(p.client) +
             '</p><div class="proj-stats"><span>' +
@@ -425,29 +540,16 @@ function renderProjects(q = "") {
         q ? "" : btn("new-project", "Créer un projet", "plus", "primary"),
       );
 }
-function reviewPending(d: DocumentSummary) {
-  return !d.archived && !d.locked;
-}
-function sharedPhases(project: Project, includeId: number | null = null) {
-  return project.phases
-    .filter((f) => !f.archived)
-    .map((f) => ({
-      ...f,
-      documents: f.documents.filter(
-        (d) => !d.archived && (d.id === includeId || reviewPending(d)),
-      ),
-    }))
-    .filter((f) => f.documents.length);
-}
 async function openProject(id: number) {
   closePDF();
   state.project = await api<Project>("/projects/" + id);
+  if (!isAdmin() && clientPage()) history.replaceState(null, "", "/projet");
   renderProject();
 }
 function renderProject() {
   const p = state.project!,
     admin = isAdmin(),
-    phases = admin ? p.phases : sharedPhases(p);
+    phases = p.phases.filter((f) => !f.archived);
   const docs = phases.reduce(
     (total, f) => total + f.documents.filter((d) => !d.archived).length,
     0,
@@ -461,27 +563,57 @@ function renderProject() {
     es(p.client) +
     " · " +
     count(docs, "document") +
-    (admin ? "" : " à réviser") +
     "</p>" +
     (p.description ? "<p>" + es(p.description) + "</p>" : "") +
+    (admin
+      ? "<p>" +
+        (p.access_enabled && !p.archived
+          ? p.access_expires_at! > Date.now() / 1000
+            ? "Accès client actif"
+            : "Liens expirés"
+          : "Accès client coupé") +
+        "</p>"
+      : "") +
     '</div><div class="row">' +
     (admin
-      ? btn("share", "Partager", "link") +
-        btn("reset-password", "Réinitialiser le mot de passe", "lock") +
+      ? (!p.archived && p.access_enabled
+          ? btn("share", "Partager", "link") +
+            btn(
+              "revoke-access",
+              "Couper l’accès",
+              "lock",
+              "",
+              'title="Invalider tous les liens et sessions du client"',
+            )
+          : "") +
+        (!p.archived
+          ? btn(
+              "regenerate-link",
+              "Régénérer le lien",
+              "refresh",
+              "",
+              'title="Invalider les anciens liens et créer un nouveau lien"',
+            )
+          : "") +
         btn("project-edit", "Paramètres", "settings")
       : "") +
     '</div></div><div class="section-head"><h2>' +
-    (admin ? "Phases du projet" : "Documents à réviser") +
+    (admin ? "Phases du projet" : "Documents partagés") +
     '</h2><div class="row">' +
     (admin
       ? btn("history", "Historique", "clock") +
+        '<a class="btn" href="/api/projects/' +
+        p.id +
+        '/export" download>' +
+        icon("download") +
+        " Exporter le projet</a>" +
         btn("new-phase", "Ajouter une phase", "plus", "primary")
       : "") +
     '</div></div><div class="phase-grid">' +
     (phases.length
       ? phases.map(phaseHTML).join("")
       : empty(
-          admin ? "Aucune phase pour le moment" : "Aucun document à réviser",
+          admin ? "Aucune phase pour le moment" : "Aucun document partagé",
           admin
             ? "Ajoutez une phase pour organiser vos documents."
             : "Les nouveaux documents à relire apparaîtront ici.",
@@ -507,7 +639,6 @@ function phaseHTML(f: Phase) {
     '</div><div class="phase-title"><h3>' +
     es(f.name) +
     " " +
-    (f.archived ? pill("archived") : "") +
     "</h3><small>" +
     count(f.documents.filter((d) => !d.archived).length, "document") +
     "</small></div>" +
@@ -535,6 +666,7 @@ function phaseHTML(f: Phase) {
     (f.documents.length
       ? '<div class="doc-list">' +
         f.documents
+          .filter((d) => !d.superseded)
           .map(
             (d) =>
               '<div class="doc-row" role="button" tabindex="0" data-action="open-doc" data-id="' +
@@ -543,6 +675,8 @@ function phaseHTML(f: Phase) {
               icon("file") +
               '</div><div class="doc-info"><strong>' +
               es(d.name) +
+              " · R" +
+              String(d.revision).padStart(2, "0") +
               "</strong><small>" +
               count(d.pages, "page") +
               " · " +
@@ -550,7 +684,7 @@ function phaseHTML(f: Phase) {
               " · " +
               count(d.comments, "remarque") +
               "</small></div>" +
-              pill(d.archived ? "archived" : d.status) +
+              pill(d.archived && !d.superseded ? "archived" : d.status) +
               (d.locked ? pill("locked") : "") +
               icon("chevron") +
               "</div>",
@@ -635,8 +769,8 @@ function textarea(name: string, label: string, value: unknown = "") {
     "</textarea></label>"
   );
 }
-function newProject() {
-  let p = password();
+async function newProject() {
+  const templates = await api<string[]>("/phase-templates");
   modal(
     "Créer un projet",
     form(
@@ -648,54 +782,46 @@ function newProject() {
       ) +
         field("client", "Nom du client", "", 'required maxlength="160"') +
         field("email", "E-mail du client", "", 'required type="email"') +
-        field(
-          "password",
-          "Mot de passe client",
-          p,
-          'required minlength="12" maxlength="256"',
-        ) +
-        "<small>Ce mot de passe ne pourra pas être affiché après enregistrement. Vous pourrez le réinitialiser.</small>" +
-        textarea("description", "Description (facultative)") +
-        '<label class="check"><input type="checkbox" name="default_phases" checked> Ajouter les sept phases standards</label>',
+        '<fieldset class="phase-choices"><legend>Phases du projet</legend>' +
+        templates
+          .map(
+            (name) =>
+              '<label class="check"><input type="checkbox" name="phases" value="' +
+              es(name) +
+              '" checked>' +
+              es(name) +
+              "</label>",
+          )
+          .join("") +
+        "</fieldset><details><summary>Description (facultative)</summary>" +
+        textarea("description", "Description") +
+        "</details>",
       "Créer le projet",
     ),
     async (f) => {
       let v: Record<string, unknown> = Object.fromEntries(f);
-      v.default_phases = f.has("default_phases");
-      let r = await api<Created>("/projects", "POST", v);
+      v.phases = f.getAll("phases");
+      let r = await api<{ id: number; link: string; expires_at: number }>(
+        "/projects",
+        "POST",
+        v,
+      );
       dialog.close();
       await openProject(r.id);
-      shareProject(String(v.password));
+      shareProject(r);
     },
   );
 }
-function shareProject(pass = "") {
-  let p = state.project!;
-  let link = p.share_url || location.origin + "/p/" + p.slug;
+function shareProject(access: { link: string; expires_at: number }) {
   modal(
     "Partager le projet",
-    '<div class="stack"><p>Envoyez ce lien à votre client, ainsi que son mot de passe.</p><div class="eyebrow">Lien client</div><div class="linkbox" id="shareUrl">' +
-      es(link) +
+    '<div class="stack"><p>Le client peut ouvrir ce lien privé jusqu’au ' +
+      es(date(new Date(access.expires_at * 1000).toISOString())) +
+      '.</p><div class="eyebrow">Lien client</div><div class="linkbox" id="shareUrl">' +
+      es(access.link) +
       "</div>" +
-      btn("copy-link", "Copier le lien", "copy") +
-      (pass
-        ? '<div class="eyebrow">Mot de passe</div><div class="linkbox" id="sharePassword">' +
-          es(pass) +
-          "</div>" +
-          btn(
-            "copy-invite",
-            "Copier le lien et le mot de passe",
-            "copy",
-            "primary",
-          )
-        : '<div class="info">Le mot de passe n’est pas récupérable. Vous pouvez en créer un nouveau.</div>' +
-          btn("reset-password", "Réinitialiser le mot de passe", "lock") +
-          "") +
-      '<a class="btn" target="_blank" rel="noopener" href="' +
-      es(link) +
-      '">' +
-      icon("external") +
-      " Ouvrir le lien client</a></div>",
+      btn("copy-link", "Copier le lien", "copy", "primary") +
+      "</div>",
   );
 }
 function projectEdit() {
@@ -709,7 +835,8 @@ function projectEdit() {
         textarea("description", "Description", p.description) +
         '<label class="check"><input type="checkbox" name="archived" ' +
         (p.archived ? "checked" : "") +
-        "> Archiver le projet (accès client désactivé)</label>",
+        "> Archiver le projet (accès client désactivé)</label>" +
+        btn("delete-project", "Supprimer le projet", "trash", "danger"),
     ),
     async (f) => {
       let v: Record<string, unknown> = Object.fromEntries(f);
@@ -721,94 +848,140 @@ function projectEdit() {
     },
   );
 }
-function resetPassword() {
-  if (!isAdmin()) return;
+async function manageClientAccess(
+  regenerate: boolean,
+  button: HTMLElement & { disabled?: boolean },
+) {
   const p = state.project!;
-  modal(
-    "Réinitialiser le mot de passe client",
-    form(
-      "<p>Projet : <strong>" +
-        es(p.name) +
-        "</strong></p><p>Le nouveau mot de passe est proposé automatiquement ; vous pouvez le modifier.</p>" +
-        field(
-          "password",
-          "Nouveau mot de passe",
-          password(),
-          'required minlength="12" maxlength="256" autocomplete="new-password"',
-        ) +
-        '<div class="warning">L’ancien mot de passe cessera immédiatement de fonctionner et les clients connectés devront se reconnecter. Le lien du projet ne change pas.</div>',
-      "Réinitialiser le mot de passe",
-    ),
-    async (f) => {
-      const pw = f.get("password");
-      await api("/projects/" + p.id + "/reset-password", "POST", {
-        password: pw,
-      });
-      dialog.close();
-      toast("Mot de passe réinitialisé.");
-      shareProject(String(pw));
-    },
-  );
+  button.disabled = true;
+  try {
+    const result = await api<{ link: string; expires_at: number }>(
+      "/projects/" +
+        p.id +
+        (regenerate ? "/regenerate-link" : "/revoke-access"),
+      "POST",
+      {},
+    );
+    await openProject(p.id);
+    if (regenerate) shareProject(result);
+    else toast("Accès client coupé.");
+  } finally {
+    button.disabled = false;
+  }
 }
-function phaseModal(id?: number) {
-  let f = state.project!.phases.find((f) => f.id === id);
-  let order =
-    f?.position ||
-    Math.max(0, ...state.project!.phases.map((p) => p.position)) + 1;
-  modal(
-    f ? "Modifier la phase" : "Ajouter une phase",
-    form(
-      field(
-        "position",
-        "Numéro de tri",
-        order,
-        'required type="number" min="1" max="9999"',
-      ) +
+async function phaseModal(id?: number) {
+  const p = state.project!;
+  const templates = await api<string[]>("/phase-templates");
+  const phase = p.phases.find((f) => f.id === id);
+  if (phase) {
+    modal(
+      "Modifier la phase",
+      form(
         field(
           "name",
           "Nom de la phase",
-          f?.name || "",
-          'required maxlength="160"',
+          phase.name,
+          templates.includes(phase.name)
+            ? "readonly"
+            : 'required maxlength="160"',
         ) +
-        (f
-          ? '<label class="check"><input name="archived" type="checkbox" ' +
-            (f.archived ? "checked" : "") +
-            "> Archiver la phase (masquée aux clients)</label>"
-          : ""),
-      f ? "Enregistrer" : "Ajouter",
+          field(
+            "position",
+            "Numéro de tri",
+            phase.position,
+            'required type="number" min="1" max="9999"',
+          ) +
+          btn(
+            "delete-phase",
+            "Supprimer la phase",
+            "trash",
+            "danger",
+            'data-id="' + phase.id + '"',
+          ),
+      ),
+      async (data) => {
+        await api("/phases/" + phase.id, "PATCH", {
+          name: data.get("name"),
+          position: Number(data.get("position")),
+        });
+        dialog.close();
+        await openProject(p.id);
+        toast("Phase enregistrée.");
+      },
+    );
+    return;
+  }
+  const available = [
+    ...new Set([
+      ...templates,
+      ...p.phases.filter((f) => f.archived).map((f) => f.name),
+    ]),
+  ].filter((name) => !p.phases.some((f) => f.name === name && !f.archived));
+  modal(
+    "Ajouter une phase",
+    form(
+      '<label>Phase<select name="template">' +
+        available
+          .map(
+            (name) =>
+              '<option value="' +
+              es(name) +
+              '">' +
+              es(name) +
+              (p.phases.some((f) => f.name === name && f.archived)
+                ? " (rétablir)"
+                : "") +
+              "</option>",
+          )
+          .join("") +
+        '<option value="">Autre phase</option></select></label>' +
+        '<div id="customPhase" hidden>' +
+        field("custom_name", "Nom de la phase", "", 'maxlength="160"') +
+        "</div>",
+      "Ajouter",
     ),
-    async (d) => {
-      let v: {
-        name: FormDataEntryValue | null;
-        position: number;
-        archived?: boolean;
-      } = { name: d.get("name"), position: Number(d.get("position")) };
-      if (f) v.archived = d.has("archived");
-      await api(
-        f ? "/phases/" + id : "/projects/" + state.project!.id + "/phases",
-        f ? "PATCH" : "POST",
-        v,
-      );
+    async (data) => {
+      await api("/projects/" + p.id + "/phases", "POST", {
+        name: data.get("template") || data.get("custom_name"),
+      });
       dialog.close();
-      await openProject(state.project!.id);
+      await openProject(p.id);
       toast("Phase enregistrée.");
     },
   );
+  const select = dialog.querySelector<HTMLSelectElement>(
+    'select[name="template"]',
+  )!;
+  const custom = dialog.querySelector<HTMLInputElement>(
+    'input[name="custom_name"]',
+  )!;
+  const update = () => {
+    const other = select.value === "";
+    $("#customPhase").hidden = !other;
+    custom.required = other;
+    custom.disabled = !other;
+  };
+  select.onchange = update;
+  update();
 }
-function uploadModal(id: number) {
+function uploadModal(id: number, revision = false) {
   let f = state.project!.phases.find((f) => f.id === id);
   modal(
-    "Ajouter un document",
+    revision ? "Déposer une nouvelle révision" : "Ajouter un document",
     form(
-      '<p class="muted">Phase : ' +
-        es(f?.name) +
-        "</p>" +
-        field(
-          "title",
-          "Titre du document (facultatif)",
-          "",
-          'maxlength="180" placeholder="Ex. Plans et intentions"',
-        ) +
+      (revision
+        ? "<p>La révision précédente de « " +
+          es(state.doc!.name) +
+          " » sera archivée avec ses remarques et décisions.</p>"
+        : '<p class="muted">Phase : ' +
+          es(f?.name) +
+          "</p>" +
+          field(
+            "title",
+            "Titre du document (facultatif)",
+            "",
+            'maxlength="180" placeholder="Ex. Plans et intentions"',
+          )) +
         '<label>Document PDF<input type="file" name="file" accept="application/pdf,.pdf" required></label><small>100 Mo maximum · Plusieurs pages acceptées.</small><div class="info">' +
         icon("mail") +
         " Un e-mail de demande de validation sera automatiquement mis en file d’envoi pour le client.</div>",
@@ -820,7 +993,13 @@ function uploadModal(id: number) {
         throw Error("PDF limité à 100 Mo.");
       f.querySelector<HTMLButtonElement>("[type=submit]")!.textContent =
         "Téléversement…";
-      let r = await api<Created>("/phases/" + id + "/documents", "POST", d);
+      let r = await api<Created>(
+        revision
+          ? "/documents/" + id + "/revisions"
+          : "/phases/" + id + "/documents",
+        "POST",
+        d,
+      );
       dialog.close();
       await openProject(state.project!.id);
       toast(r.name + " ajouté. Notification mise en file.");
@@ -856,7 +1035,7 @@ async function notifications() {
   closePDF();
   let n = await api<Notification[]>("/notifications");
   shell(
-    '<div class="page-head"><div><h1>Notifications</h1><p>Suivi des e-mails de demande de relecture.</p></div>' +
+    '<div class="page-head"><div><h1>Notifications</h1><p>Suivi des e-mails de relecture et des retours du studio.</p></div>' +
       btn("notifications", "Actualiser", "refresh") +
       "</div>" +
       (n.length
@@ -868,6 +1047,10 @@ async function notifications() {
                 es(x.document_name) +
                 "</strong><br><small>" +
                 es(x.project_name) +
+                " · " +
+                (x.kind === "studio_response"
+                  ? "Retour du studio"
+                  : "Nouveau PDF") +
                 "</small></td><td>" +
                 es(x.email) +
                 "</td><td>" +
@@ -976,60 +1159,6 @@ function updatePanel(s: Settings) {
       : '<div class="rule"></div><div class="warning">Le service de mise à jour n’est pas activé. Configurez votre dépôt GitHub lors de l’installation systemd (voir le guide).</div>')
   );
 }
-function backupPanel(s: Settings) {
-  const b = s.backup_status || {},
-    busy = s.backup_pending || b.status === "running";
-  return (
-    '<div class="row">' +
-    icon("archive") +
-    '<h2>Sauvegardes</h2></div><div class="rule"></div>' +
-    (s.backup_enabled
-      ? '<p class="muted">Sauvegarde complète de la base et des PDF, chaque jour et avant une mise à jour.</p>' +
-        "<p><strong>" +
-        es(
-          s.backup_pending
-            ? "Sauvegarde demandée"
-            : b.status === "running"
-              ? "Sauvegarde en cours"
-              : b.message || "En attente de la première sauvegarde",
-        ) +
-        "</strong></p>" +
-        (b.checked_at ? "<small>" + date(b.checked_at) + "</small>" : "") +
-        '<div class="row" style="margin:12px 0">' +
-        btn(
-          "backup",
-          "Sauvegarder maintenant",
-          "archive",
-          "primary",
-          busy ? "disabled" : "",
-        ) +
-        "</div>" +
-        (s.backups.length
-          ? '<div class="stack">' +
-            s.backups
-              .map(
-                (a) =>
-                  '<div class="spread" style="flex-wrap:wrap"><div><strong>' +
-                  date(a.created_at) +
-                  "</strong><br><small>" +
-                  bytes(a.size) +
-                  " · " +
-                  es(a.name) +
-                  '</small></div><a class="btn small" href="/api/backups/' +
-                  encodeURIComponent(a.name) +
-                  '" download="' +
-                  es(a.name) +
-                  '">' +
-                  icon("download") +
-                  " Télécharger</a></div>",
-              )
-              .join("") +
-            "</div>"
-          : '<p class="muted">Aucune archive disponible.</p>') +
-        '<div class="info" style="margin-top:12px">Conservez une copie hors serveur. La restauration s’effectue depuis le serveur pour éviter d’écraser des données par erreur.</div>'
-      : '<div class="warning">Les sauvegardes supervisées sont activées lors de l’installation systemd.</div>')
-  );
-}
 function changeAdminPassword() {
   modal(
     "Modifier le mot de passe administrateur",
@@ -1077,10 +1206,20 @@ function changeAdminPassword() {
 async function settings() {
   closePDF();
   const s = await api<Settings>("/settings");
+  portalName = s.portal_name;
+  document.title = portalName + " — DahDah Studio";
   shell(
-    '<div class="page-head"><div><h1>Paramètres du serveur</h1><p>Configuration de votre installation ValiDahDah.</p></div>' +
+    '<div class="page-head"><div><h1>Paramètres du serveur</h1><p>Configuration de votre portail ' +
+      es(portalName) +
+      ".</p></div>" +
       btn("settings", "Actualiser", "refresh") +
       '</div><div class="settings-block"><section class="details"><div class="row">' +
+      icon("edit") +
+      '<h2>Identité du portail</h2></div><div class="rule"></div><p><strong>' +
+      es(portalName) +
+      '</strong></p><p class="muted" style="margin:8px 0 14px">Nom affiché au studio et aux clients.</p>' +
+      btn("portal-name", "Modifier le nom du portail", "edit") +
+      '</section><section class="details"><div class="row">' +
       icon("lock") +
       '<h2>Compte administrateur</h2></div><div class="rule"></div>' +
       btn("admin-password", "Modifier le mot de passe administrateur", "lock") +
@@ -1090,13 +1229,77 @@ async function settings() {
       (s.smtp_configured
         ? '<span class="pill approved">Configuré</span>'
         : '<span class="pill changes">Non configuré</span>') +
-      '</p><p class="muted" style="margin-top:12px">Les identifiants SMTP se configurent sur le serveur, jamais dans le navigateur. Les messages en attente seront envoyés dès que SMTP sera disponible.</p></section><section class="details" id="updatePanel">' +
+      '</p><div class="row" style="margin-top:12px">' +
+      btn("smtp-settings", "Configurer SMTP", "mail") +
+      '</div></section><section class="details" id="updatePanel">' +
       updatePanel(s) +
-      '</section><section class="details" id="backupPanel">' +
-      backupPanel(s) +
       "</section></div>",
     "<strong>Paramètres</strong>",
     "settings",
+  );
+}
+async function smtpModal() {
+  const s = await api<{
+    host: string;
+    port: string;
+    mode: string;
+    user: string;
+    from: string;
+    has_password: boolean;
+  }>("/settings/smtp");
+  modal(
+    "Configuration SMTP",
+    form(
+      field("host", "Serveur SMTP", s.host) +
+        field(
+          "port",
+          "Port",
+          s.port,
+          'required type="number" min="1" max="65535"',
+        ) +
+        '<label>Chiffrement<select name="mode"><option value="starttls" ' +
+        (s.mode === "starttls" ? "selected" : "") +
+        '>STARTTLS</option><option value="tls" ' +
+        (s.mode === "tls" ? "selected" : "") +
+        ">TLS</option></select></label>" +
+        field("user", "Identifiant", s.user) +
+        field(
+          "password",
+          "Mot de passe",
+          "",
+          'type="password" autocomplete="new-password" placeholder="' +
+            (s.has_password ? "Mot de passe enregistré" : "Mot de passe SMTP") +
+            '"',
+        ) +
+        '<label class="check"><input type="checkbox" name="clear_password"> Effacer le mot de passe enregistré</label>' +
+        field("from", "Expéditeur", s.from),
+      "Enregistrer",
+    ),
+    async (data) => {
+      await api("/settings/smtp", "PATCH", {
+        ...Object.fromEntries(data),
+        clear_password: data.has("clear_password"),
+      });
+      dialog.close();
+      await settings();
+      toast("SMTP enregistré.");
+    },
+  );
+}
+function changePortalName() {
+  modal(
+    "Modifier le nom du portail",
+    form(
+      field("name", "Nom du logiciel", portalName, 'required maxlength="80"') +
+        "<small>Ce nom apparaîtra sur les écrans, dans le titre du navigateur et les notifications.</small>",
+      "Enregistrer le nom",
+    ),
+    async (data) => {
+      await api("/settings/name", "PATCH", { name: data.get("name") });
+      dialog.close();
+      await settings();
+      toast("Nom du portail enregistré.");
+    },
   );
 }
 async function refreshUpdatePanel() {
@@ -1105,8 +1308,6 @@ async function refreshUpdatePanel() {
     const s = await api<Settings>("/settings");
     if (state.view === "settings" && $("#updatePanel"))
       $("#updatePanel").innerHTML = updatePanel(s);
-    if (state.view === "settings" && $("#backupPanel"))
-      $("#backupPanel").innerHTML = backupPanel(s);
   } catch (e) {
     if ((e as { status?: number }).status === 401) {
       state.auth = null;
@@ -1135,6 +1336,8 @@ async function openDoc(id: number) {
   state.zoom = 1;
   state.filter = "all";
   state.view = "viewer";
+  if (!isAdmin() && clientPage())
+    history.replaceState(null, "", "/projet?document=" + id);
   renderViewer();
   const docId = state.doc!.id;
   try {
@@ -1166,11 +1369,9 @@ async function openDoc(id: number) {
   }
 }
 function viewerSidebar() {
-  const phases = isAdmin()
-    ? state.project!.phases
-    : sharedPhases(state.project!, state.doc!.id);
+  const phases = state.project!.phases.filter((f) => !f.archived);
   return (
-    brand() +
+    brand(true) +
     phases
       .map(
         (f) =>
@@ -1180,6 +1381,7 @@ function viewerSidebar() {
           es(f.name) +
           "</div>" +
           f.documents
+            .filter((d) => !d.superseded || d.id === state.doc!.id)
             .map(
               (d) =>
                 '<button class="viewer-doc ' +
@@ -1190,6 +1392,8 @@ function viewerSidebar() {
                 icon("file") +
                 "<span>" +
                 es(d.name) +
+                " · R" +
+                String(d.revision).padStart(2, "0") +
                 "</span></button>",
             )
             .join("") +
@@ -1214,17 +1418,13 @@ function viewerHead() {
     es(d.phase_name) +
     "</small><h3>" +
     es(d.name) +
+    " · R" +
+    String(d.revision).padStart(2, "0") +
     '</h3></div><div class="row">' +
     pill(d.decisions[0]?.status || "review") +
     (d.locked ? pill("locked") : "") +
-    (isAdmin()
+    (isAdmin() && !d.superseded
       ? btn(
-          "lock-doc",
-          d.locked ? "Déverrouiller" : "Verrouiller et sauvegarder",
-          d.locked ? "unlock" : "lock",
-          "small",
-        ) +
-        btn(
           "doc-edit",
           "",
           "settings",
@@ -1232,13 +1432,7 @@ function viewerHead() {
           'title="Paramètres du document" aria-label="Paramètres du document"',
         )
       : "") +
-    '<a class="btn icon" href="/api/documents/' +
-    d.id +
-    '/file" download="' +
-    es(d.name) +
-    '.pdf" title="Télécharger le PDF" aria-label="Télécharger le PDF">' +
-    icon("download") +
-    "</a></div>"
+    "</div>"
   );
 }
 function renderViewer() {
@@ -1266,20 +1460,119 @@ function renderViewer() {
       "icon",
       'title="Ajuster à la largeur" aria-label="Ajuster à la largeur"',
     ) +
-    '</div></div><div id="canvasArea" class="canvas-area"><div class="loading">Chargement du document…</div></div></section><aside class="comment-pane" id="commentPane"></aside></div></div>';
+    '</div></div><div id="canvasArea" class="canvas-area"><div class="loading">Chargement du document…</div></div></section><div id="commentDivider" class="comment-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="commentPane" aria-label="Redimensionner la colonne de discussion" title="Glisser pour ajuster la largeur"></div><aside class="comment-pane" id="commentPane"></aside></div></div>';
   $("#pageInput").onchange = (e) =>
     goPage(Number((e.target as HTMLInputElement).value));
   renderComments();
+  bindCommentDivider();
+}
+function maxCommentWidth() {
+  return Math.min(
+    640,
+    Math.floor(window.innerWidth * (window.innerWidth <= 820 ? 0.48 : 0.42)),
+  );
+}
+function updateCommentDivider() {
+  const divider = $("#commentDivider");
+  if (!divider || window.innerWidth <= 560) return;
+  divider.setAttribute("aria-valuemin", "260");
+  divider.setAttribute("aria-valuemax", String(maxCommentWidth()));
+  divider.setAttribute(
+    "aria-valuenow",
+    String(Math.round($("#commentPane").getBoundingClientRect().width)),
+  );
+}
+function bindCommentDivider() {
+  const divider = $("#commentDivider");
+  const pane = $("#commentPane");
+  let startX = 0;
+  let startWidth = 0;
+  const setWidth = (width: number) => {
+    commentWidth = Math.max(
+      260,
+      Math.min(maxCommentWidth(), Math.round(width)),
+    );
+    applyCommentWidth();
+    updateCommentDivider();
+  };
+  const finish = () => {
+    try {
+      localStorage.setItem(
+        "validahdah-display",
+        JSON.stringify({ width: commentWidth }),
+      );
+    } catch {}
+    renderPage().catch((e) => toast((e as Error).message));
+  };
+  divider.onpointerdown = (e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    divider.focus();
+    startX = e.clientX;
+    startWidth = pane.getBoundingClientRect().width;
+    divider.setPointerCapture(e.pointerId);
+    divider.classList.add("dragging");
+  };
+  divider.onpointermove = (e) => {
+    if (!divider.hasPointerCapture(e.pointerId)) return;
+    setWidth(startWidth + startX - e.clientX);
+  };
+  divider.onlostpointercapture = () => {
+    divider.classList.remove("dragging");
+    finish();
+  };
+  divider.onkeydown = (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    setWidth(
+      pane.getBoundingClientRect().width + (e.key === "ArrowLeft" ? 20 : -20),
+    );
+    finish();
+  };
+  updateCommentDivider();
+}
+function revisionHistory() {
+  const d = state.doc!;
+  modal(
+    "Révisions du document",
+    '<div class="stack">' +
+      (d.revisions || [])
+        .map(
+          (r) =>
+            '<div class="details"><div class="spread"><strong>Révision ' +
+            String(r.revision).padStart(2, "0") +
+            "</strong>" +
+            pill(r.status) +
+            "</div><p>" +
+            date(r.created_at) +
+            " · " +
+            count(r.comments, "remarque") +
+            "</p>" +
+            (r.id === d.id
+              ? "<small>PDF affiché</small>"
+              : btn(
+                  "open-revision",
+                  "Ouvrir cette révision",
+                  "file",
+                  "small",
+                  'data-id="' + r.id + '"',
+                )) +
+            "</div>",
+        )
+        .join("") +
+      "</div>",
+  );
 }
 function canWrite() {
-  return isAdmin() || !state.doc!.locked;
+  const d = state.doc!;
+  return (
+    isAdmin() ||
+    (!d.locked && !d.superseded && d.decisions[0]?.status !== "submitted")
+  );
 }
 
-function hasPending() {
-  return !!state.doc?.comments.some((c) => c.pending);
-}
 function unsent() {
-  return hasPending() || !!$("#commentBody")?.value.trim();
+  return !!$("#commentBody")?.value.trim();
 }
 window.addEventListener("beforeunload", (e) => {
   if (unsent()) {
@@ -1287,52 +1580,10 @@ window.addEventListener("beforeunload", (e) => {
     e.returnValue = true;
   }
 });
-
-function stageComment() {
-  const d = state.doc!,
-    draft = state.draft!;
-  const body = $("#commentBody").value.trim();
-  if (!body) throw Error("Écrivez votre remarque.");
-  const existing = d.comments.find((c) => c.id === draft.editId);
-  if (existing) {
-    existing.body = body;
-    existing.pending = true;
-    existing.resolved = 0;
-  } else {
-    const number = d.comments.length + 1;
-    d.comments.push({
-      ...draft,
-      id: -number,
-      number,
-      document_id: d.id,
-      author: state.auth!.name,
-      role: "client",
-      mine: 1,
-      body,
-      created_at: new Date().toISOString(),
-      resolved: 0,
-      pending: true,
-    });
-  }
+function clearComposer() {
+  const body = $("#commentBody");
+  if (body) body.value = "";
   state.draft = null;
-  state.filter = "all";
-  state.selected = existing?.id ?? -d.comments.length;
-  renderPins();
-  renderComments();
-  document
-    .querySelector(".comment-card.active")
-    ?.scrollIntoView({ block: "nearest" });
-}
-
-function reviewChanges(d: Doc) {
-  return d.comments
-    .filter((c) => c.pending)
-    .map((c) => {
-      if (c.id > 0) return { id: c.id, body: c.body };
-      return c.page
-        ? { page: c.page, x: c.x, y: c.y, body: c.body }
-        : { body: c.body };
-    });
 }
 async function renderPage() {
   if (!state.pdf || state.view !== "viewer") return;
@@ -1424,10 +1675,7 @@ function renderPins() {
   wrap.querySelectorAll(".pin").forEach((el) => el.remove());
   for (let c of state.doc!.comments.filter((c) => c.page === state.page)) {
     let b = document.createElement("button");
-    b.className =
-      "pin" +
-      (c.resolved ? " resolved" : "") +
-      (state.selected === c.id ? " active" : "");
+    b.className = "pin" + (state.selected === c.id ? " active" : "");
     b.style.left = c.x * 100 + "%";
     b.style.top = c.y * 100 + "%";
     b.textContent = String(c.number);
@@ -1449,37 +1697,95 @@ function renderPins() {
 function renderComments() {
   let pane = $("#commentPane");
   if (!pane) return;
-  let d = state.doc!;
-  let oldText = $("#commentBody")?.value || "";
-  let oldScroll = $(".comment-list")?.scrollTop || 0;
-  let comments = d.comments.filter(
+  const d = state.doc!;
+  const oldText = $("#commentBody")?.value || "";
+  const oldList = $(".comment-list");
+  const oldScroll = oldList?.scrollTop || 0;
+  const atBottom =
+    !oldList || oldList.scrollHeight - oldList.clientHeight - oldScroll < 40;
+  const comments = d.comments.filter(
     (c) =>
       state.filter === "all" ||
-      (state.filter === "page" && c.page === state.page) ||
-      (state.filter === "open" && !c.resolved),
+      (state.filter === "page" && c.page === state.page),
   );
-  let status = d.decisions[0]?.status || "review";
+  const entries = comments.map((c) => ({
+    date: c.created_at,
+    html:
+      '<div class="comment-card ' +
+      (state.selected === c.id ? "active" : "") +
+      '" data-action="select-comment" data-id="' +
+      c.id +
+      '" tabindex="0" role="button"><div class="row"><span class="comment-num">' +
+      c.number +
+      '</span><div style="flex:1;min-width:0"><div class="comment-author">' +
+      es(c.author) +
+      (c.role === "admin" ? " · Studio" : "") +
+      '</div><div class="comment-meta">' +
+      (c.page ? "Page " + c.page : "Commentaire général") +
+      " · " +
+      (c.edited_at ? "Modifiée le " + date(c.edited_at) : date(c.created_at)) +
+      "</div></div>" +
+      "</div><p>" +
+      es(c.body) +
+      '</p><div class="row">' +
+      (c.mine && canWrite() && !state.draft
+        ? btn(
+            "edit-comment",
+            "",
+            "edit",
+            "icon small",
+            'data-id="' +
+              c.id +
+              '"' +
+              ' title="Modifier" aria-label="Modifier"',
+          ) +
+          btn(
+            "delete-comment",
+            "",
+            "trash",
+            "icon small danger",
+            'data-id="' +
+              c.id +
+              '"' +
+              ' title="Supprimer" aria-label="Supprimer"',
+          )
+        : "") +
+      "</div></div>",
+  }));
+  if (state.filter === "all") {
+    for (const decision of d.decisions) {
+      entries.push({
+        date: decision.created_at,
+        html:
+          '<div class="conversation-decision"><div class="spread"><strong>' +
+          es(decision.author) +
+          (decision.role === "admin" ? " · Studio" : " · Client") +
+          "</strong>" +
+          pill(decision.status) +
+          "</div><small>" +
+          date(decision.created_at) +
+          "</small>" +
+          (decision.note ? "<p>" + es(decision.note) + "</p>" : "") +
+          "</div>",
+      });
+    }
+  }
+  entries.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   pane.innerHTML =
-    '<div class="comment-head"><div class="spread"><h2>Remarques <span class="muted" style="font-size:13px;font-weight:400">' +
+    '<div class="comment-head"><div class="spread"><h2>Discussion <span class="muted" style="font-size:13px;font-weight:400">' +
     d.comments.length +
     "</span></h2>" +
-    (canWrite() && !state.draft
-      ? btn("general-comment", "Remarque générale", "plus", "small")
-      : "") +
-    (hasPending() || state.draft
-      ? ""
-      : btn(
-          "refresh-doc",
-          "",
-          "refresh",
-          "icon",
-          'title="Actualiser les remarques" aria-label="Actualiser"',
-        )) +
+    btn(
+      "refresh-doc",
+      "",
+      "refresh",
+      "icon",
+      'title="Actualiser la discussion" aria-label="Actualiser"',
+    ) +
     '</div><div class="filters">' +
     [
       ["all", "Toutes"],
       ["page", "Cette page"],
-      ["open", "À traiter"],
     ]
       .map(
         ([key, label]) =>
@@ -1493,111 +1799,72 @@ function renderComments() {
       )
       .join("") +
     '</div></div><div class="comment-list">' +
-    (comments.length
-      ? comments
-          .map(
-            (c) =>
-              '<div class="comment-card ' +
-              (state.selected === c.id ? "active" : "") +
-              '" data-action="select-comment" data-id="' +
-              c.id +
-              '" tabindex="0" role="button"><div class="row"><span class="comment-num">' +
-              c.number +
-              '</span><div style="flex:1;min-width:0"><div class="comment-author">' +
-              es(c.author) +
-              (c.role === "admin" ? " · Studio" : "") +
-              '</div><div class="comment-meta">' +
-              (c.page ? "Page " + c.page : "Document entier") +
-              " · " +
-              (c.pending
-                ? "À envoyer"
-                : c.edited_at
-                  ? "Modifiée le " + date(c.edited_at)
-                  : date(c.created_at)) +
-              "</div></div>" +
-              (c.resolved ? '<span class="pill approved">Traitée</span>' : "") +
-              "</div><p>" +
-              es(c.body) +
-              "</p>" +
-              (c.mine && canWrite() && !state.draft
-                ? btn(
-                    "edit-comment",
-                    "Modifier",
-                    "edit",
-                    "small",
-                    'data-id="' + c.id + '"',
-                  )
-                : "") +
-              (c.pending && c.id < 0 && !state.draft
-                ? btn(
-                    "discard-comment",
-                    "Retirer",
-                    "",
-                    "subtle small",
-                    'data-id="' + c.id + '"',
-                  )
-                : "") +
-              (isAdmin()
-                ? btn(
-                    "resolve",
-                    c.resolved ? "Réouvrir" : "Marquer traitée",
-                    c.resolved ? "refresh" : "check",
-                    "small",
-                    'data-id="' +
-                      c.id +
-                      '" data-resolved="' +
-                      (c.resolved ? "0" : "1") +
-                      '"',
-                  )
-                : "") +
-              "</div>",
-          )
-          .join("")
+    (entries.length
+      ? entries.map((e) => e.html).join("")
       : '<div class="comment-empty">' +
         icon("message") +
-        "<strong>Aucune remarque " +
-        (state.filter === "all" ? "" : "dans ce filtre") +
-        "</strong><span>" +
+        "<strong>Aucun échange dans cette discussion</strong><span>" +
         (canWrite()
-          ? "Ajoutez une remarque générale ou cliquez sur le PDF pour indiquer un emplacement."
-          : "La relecture de ce document est terminée ou verrouillée.") +
+          ? "Écrivez un commentaire ou cliquez sur un point du PDF pour ajouter un repère."
+          : d.locked || d.superseded
+            ? "La relecture est verrouillée."
+            : "Votre retour a été envoyé au studio.") +
         "</span></div>") +
     "</div>" +
-    (state.draft
+    (canWrite()
       ? '<div class="compose"><div class="spread"><strong>' +
-        (state.draft.editId ? "Modifier" : "Nouvelle remarque") +
-        (state.draft.page
-          ? " · page " + state.draft.page
-          : " · document entier") +
+        (state.draft?.editId
+          ? "Modifier la remarque"
+          : state.draft?.page
+            ? "Remarque · page " + state.draft.page
+            : "Commentaire général") +
         "</strong>" +
-        btn(
-          "cancel-draft",
-          "",
-          "close",
-          "icon",
-          'aria-label="Annuler la remarque"',
-        ) +
-        '</div><textarea id="commentBody" maxlength="6000" placeholder="Saisissez votre remarque…" aria-label="Votre remarque">' +
+        (state.draft
+          ? btn(
+              "cancel-draft",
+              "",
+              "close",
+              "icon",
+              'aria-label="Annuler la remarque"',
+            )
+          : "") +
+        '</div><textarea id="commentBody" maxlength="6000" placeholder="Écrivez votre commentaire…" aria-label="Votre commentaire">' +
         es(oldText) +
-        '</textarea><div class="spread"><small>' +
-        (isAdmin() ? "Datée et conservée." : "Envoi avec votre décision.") +
-        "</small>" +
+        '</textarea><div class="spread">' +
+        (isAdmin() && !d.superseded
+          ? btn(
+              d.locked ? "lock-doc" : "studio-review",
+              d.locked ? "Déverrouiller" : "Valider et verrouiller",
+              d.locked ? "unlock" : "lock",
+              "small",
+            )
+          : "<small>" +
+            (state.draft?.page
+              ? "Repère sur le PDF"
+              : isAdmin()
+                ? "Discussion avec le client"
+                : "Discussion avec le studio") +
+            "</small>") +
         btn(
           "send-comment",
-          isAdmin() ? "Publier" : state.draft.editId ? "Appliquer" : "Ajouter",
-          "check",
-          "primary small",
+          "",
+          state.draft?.editId ? "check" : "send",
+          "primary icon small",
+          state.draft?.editId
+            ? 'aria-label="Enregistrer" title="Enregistrer"'
+            : 'aria-label="Envoyer" title="Envoyer"',
         ) +
         "</div></div>"
       : "") +
     decisionPanel(d);
-  $(".comment-list").scrollTop = oldScroll;
+  $(".comment-list").scrollTop = atBottom
+    ? $(".comment-list").scrollHeight
+    : oldScroll;
 }
 async function selectComment(id: number) {
   let c = state.doc!.comments.find((c) => c.id === id);
   if (!c) return;
   state.selected = id;
-  if (state.filter === "open" && c.resolved) state.filter = "all";
   if (c.page && c.page !== state.page) {
     state.page = c.page;
     await renderPage();
@@ -1608,12 +1875,17 @@ async function selectComment(id: number) {
     .querySelector('.comment-card[data-id="' + id + '"]')
     ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
-async function reloadDoc() {
+async function reloadDoc(force = false) {
   let id = state.doc?.id;
   if (!id) return;
   let updated = await api<Doc>("/documents/" + id);
   if (state.doc?.id !== id || state.view !== "viewer") return;
-  if (hasPending() || state.draft) return;
+  if (BigInt(updated.version) < BigInt(state.doc.version)) return;
+  if (
+    !force &&
+    (unsent() || state.draft || dialog.open || $("#commentBody:disabled"))
+  )
+    return;
   state.doc = updated;
   const projectDoc = state.project?.phases
     .flatMap((f) => f.documents)
@@ -1633,175 +1905,122 @@ async function reloadDoc() {
 function decisionPanel(d: Doc) {
   const last = d.decisions[0];
   let html =
-    '<div class="decision-box"><div class="spread"><strong>Relecture du document</strong>' +
+    '<div class="decision-box"><div class="spread"><strong>Relecture</strong>' +
     pill(last?.status || "review") +
     "</div>";
-  if (last && last.status !== "review") {
-    html +=
-      '<p style="font-size:12px;margin:6px 0">' +
-      es(last.author) +
-      " · " +
-      date(last.created_at) +
-      "</p>";
-    if (last.note)
-      html +=
-        '<p style="font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:70px;overflow:auto;margin:6px 0">' +
-        es(last.note) +
-        "</p>";
-  } else {
-    html +=
-      '<p class="muted" style="font-size:12px;margin:7px 0">Vérifiez le PDF et ajoutez vos remarques si nécessaire, puis transmettez votre décision.</p>';
+  if (!isAdmin()) {
+    html += canWrite()
+      ? '<div class="row">' +
+        btn("finish-review", "Valider la relecture", "check", "primary") +
+        "</div><small>Vous pourrez annuler votre retour jusqu’au verrouillage du studio.</small>"
+      : !d.locked && !d.superseded && last?.status === "submitted"
+        ? '<div class="info">Votre retour est en attente du studio.</div><div class="row">' +
+          btn("cancel-review", "Annuler mon retour", "close", "small") +
+          "</div><small>Vous pourrez reprendre vos commentaires et envoyer un nouveau retour.</small>"
+        : '<div class="info">Relecture clôturée par le studio. Les échanges restent consultables.</div>';
   }
-  if (!canWrite())
+  if (!state.draft && !unsent())
     html +=
-      '<div class="info">' +
-      icon("lock") +
-      " Ce document n’est plus ouvert à la relecture.</div>";
-  else if (state.draft && isAdmin())
+      '<div class="row"><a class="btn small" href="/api/documents/' +
+      d.id +
+      '/annotated" download>' +
+      icon("download") +
+      " PDF annoté</a></div>";
+  if (isAdmin())
     html +=
-      '<p class="muted" style="font-size:12px">Publiez ou annulez la remarque en cours avant de terminer.</p>';
-  else
-    html +=
-      (!isAdmin()
-        ? '<p class="muted" style="font-size:12px;margin:6px 0">' +
-          (hasPending() ? "Remarques en attente d’envoi. " : "") +
-          "Vous pouvez modifier votre envoi jusqu’au verrouillage par le studio.</p>"
-        : "") +
       '<div class="row">' +
       btn(
-        "finish-review",
-        !isAdmin()
-          ? "Valider la relecture"
-          : last && last.status !== "review"
-            ? "Changer la décision"
-            : "Terminer la relecture",
-        "check",
-        isAdmin() && last && last.status !== "review" ? "small" : "primary",
+        "revision-history",
+        "Révisions (" + (d.revisions?.length || 1) + ")",
+        "clock",
+        "small",
       ) +
-      "</div>";
-  if (last)
-    html +=
-      '<div class="row">' +
-      (isAdmin()
-        ? btn(
-            "decision-history",
-            "Historique (" + d.decisions.length + ")",
-            "clock",
-            "subtle small",
-          ) +
-          (last.status !== "review"
-            ? btn("reopen-review", "Remettre en relecture", "refresh", "small")
-            : "")
-        : !canWrite()
-          ? btn("back-project", "Retour aux documents", "back", "subtle small")
-          : "") +
+      (!d.superseded &&
+      !d.archived &&
+      !state.project!.archived &&
+      !state.project!.phases.find((f) => f.id === d.phase_id)?.archived
+        ? btn("new-revision", "Nouvelle révision", "upload", "small")
+        : "") +
       "</div>";
   return html + "</div>";
 }
 function decisionModal() {
-  if (!canWrite()) {
-    toast("Ce document n’est plus ouvert à la relecture.");
+  const d = state.doc!;
+  if (!canWrite()) return;
+  if (unsent() || state.draft) {
+    toast("Envoyez ou annulez le commentaire en cours.");
     return;
   }
-  if (state.draft && !isAdmin()) stageComment();
-  if (state.draft) {
-    toast("Publiez ou annulez la remarque en cours.");
-    return;
-  }
-  if (!state.pdf) {
-    toast("Attendez le chargement du PDF.");
-    return;
-  }
-  const documentId = state.doc!.id;
-  const changes = reviewChanges(state.doc!);
-  const last = state.doc!.decisions[0];
   modal(
-    last && last.status !== "review"
-      ? "Changer la décision"
-      : "Terminer la relecture",
+    "Envoyer votre retour",
     form(
-      "<p><strong>" +
-        es(state.doc!.name) +
-        "</strong></p>" +
-        (changes.length
-          ? "<p>" +
-            count(changes.length, "remarque") +
-            " à transmettre avec votre décision.</p>"
-          : "") +
-        "<p>Choisissez l’issue de votre relecture pour ce document :</p>" +
-        '<label class="check"><input type="radio" name="status" value="approved" required style="width:18px;height:18px;min-height:0;padding:0;margin:0;flex:0 0 18px;accent-color:var(--green)"> <strong>Valider le document</strong></label><small style="padding-left:27px">Le document me convient en l’état.</small>' +
-        '<label class="check"><input type="radio" name="status" value="changes" required style="width:18px;height:18px;min-height:0;padding:0;margin:0;flex:0 0 18px;accent-color:var(--green)"> <strong>Demander des modifications</strong></label><small style="padding-left:27px">Le document nécessite des corrections. Vos remarques restent associées au PDF.</small>' +
-        '<div id="decisionNote" hidden>' +
-        textarea("note", "Précision générale (facultative)") +
-        "</div>" +
-        '<div class="warning">Votre décision sera datée et conservée dans l’historique.' +
-        (last ? " Elle n’efface pas la décision précédente." : "") +
-        "</div>",
-      "Enregistrer la décision",
+      "<p>Confirmer l’envoi de vos commentaires au studio ? Vous pourrez les modifier en annulant votre retour tant que le studio n’a pas verrouillé le document.</p>",
+      "Confirmer l’envoi",
     ),
-    async (f) => {
-      const status = f.get("status");
-      if (!status) throw Error("Choisissez une décision.");
-      await api("/documents/" + documentId + "/decisions", "POST", {
-        status,
-        version: state.doc!.version,
-        comments: changes,
-        note: status === "changes" ? f.get("note") : "",
+    async () => {
+      await api("/documents/" + d.id + "/decisions", "POST", {
+        status: "submitted",
+        version: d.version,
       });
       dialog.close();
-      if (isAdmin()) await reloadDoc();
-      else {
-        state.doc!.comments.forEach((c) => (c.pending = false));
-        await reloadDoc();
-      }
-      toast(
-        status === "approved"
-          ? "Validation enregistrée."
-          : "Demande de modifications enregistrée.",
-      );
+      await reloadDoc(true);
+      toast("Retour envoyé au studio.");
     },
   );
-  const formEl = dialog.querySelector("form")!;
-  const submit = formEl.querySelector<HTMLButtonElement>("[type=submit]")!;
-  submit.disabled = true;
-  formEl.querySelectorAll("input[name=status]").forEach((r) =>
-    r.addEventListener("change", () => {
-      const changes =
-        (formEl.elements.namedItem("status") as RadioNodeList).value ===
-        "changes";
-      $("#decisionNote").hidden = !changes;
-      submit.disabled = false;
-      submit.textContent = changes
-        ? "Envoyer la demande"
-        : "Confirmer la validation";
-    }),
+}
+function cancelReviewModal() {
+  const d = state.doc!;
+  if (
+    isAdmin() ||
+    d.locked ||
+    d.superseded ||
+    d.decisions[0]?.status !== "submitted"
+  )
+    return;
+  modal(
+    "Annuler votre retour",
+    form(
+      "<p>Annuler votre retour et reprendre vos commentaires ?</p>",
+      "Annuler mon retour",
+    ),
+    async () => {
+      await api("/documents/" + d.id + "/decisions", "POST", {
+        status: "cancelled",
+        version: d.version,
+      });
+      dialog.close();
+      await reloadDoc(true);
+      toast("Retour annulé. Vous pouvez modifier vos commentaires.");
+    },
   );
 }
-function decisionHistory() {
+function studioReviewModal() {
+  if (unsent() || state.draft) {
+    toast("Envoyez ou annulez le commentaire en cours.");
+    return;
+  }
+  const d = state.doc!;
   modal(
-    "Historique des décisions",
-    '<div class="stack">' +
-      state
-        .doc!.decisions.map(
-          (d) =>
-            '<div class="details" style="margin:0;padding:12px"><div class="spread">' +
-            pill(d.status) +
-            "<small>" +
-            date(d.created_at) +
-            '</small></div><p style="margin-top:8px">' +
-            es(d.author) +
-            " · " +
-            (d.role === "admin" ? "Studio" : "Client") +
-            "</p>" +
-            (d.note
-              ? '<p style="white-space:pre-wrap;overflow-wrap:anywhere">' +
-                es(d.note) +
-                "</p>"
-              : "") +
-            "</div>",
-        )
-        .join("") +
-      "</div>",
+    "Valider et verrouiller",
+    form(
+      "<p><strong>" +
+        es(d.name) +
+        "</strong></p>" +
+        textarea("note", "Réponse globale au client (facultative)") +
+        '<div class="info">Le retour du studio apparaîtra dans la discussion et sera envoyé par e-mail. Le client pourra consulter le PDF et les échanges en lecture seule jusqu’à la prochaine révision.</div>',
+      "Envoyer et verrouiller",
+    ),
+    async (data) => {
+      await api("/documents/" + d.id + "/decisions", "POST", {
+        status: "acknowledged",
+        note: data.get("note"),
+        version: d.version,
+      });
+      dialog.close();
+      await reloadDoc(true);
+      toast("Retour du studio enregistré. Relecture verrouillée.");
+      void refreshReviewAlerts();
+    },
   );
 }
 function documentEdit() {
@@ -1826,7 +2045,13 @@ function documentEdit() {
           .join("") +
         '</select></label><label class="check"><input type="checkbox" name="archived" ' +
         (d.archived ? "checked" : "") +
-        '> Archiver (masquer aux clients)</label><div class="info">L’archivage conserve les PDF et toutes les remarques.</div>',
+        '> Archiver (masquer aux clients)</label><div class="info">L’archivage conserve les PDF et toutes les remarques.</div>' +
+        btn(
+          "delete-document",
+          "Supprimer le document et ses révisions",
+          "trash",
+          "danger",
+        ),
     ),
     async (f) => {
       let v: Record<string, unknown> = Object.fromEntries(f);
@@ -1839,42 +2064,126 @@ function documentEdit() {
     },
   );
 }
+function purgeModal(scope: "project" | "phase" | "document", phaseID?: number) {
+  const p = state.project!,
+    d = state.doc;
+  const project = scope === "project",
+    phase = scope === "phase" ? p.phases.find((f) => f.id === phaseID)! : null;
+  const id = project ? p.id : phase ? phase.id : d!.id;
+  const title = project
+    ? "Supprimer le projet"
+    : phase
+      ? "Supprimer la phase"
+      : "Supprimer le document";
+  const empty = phase !== null && phase.documents.length === 0;
+  modal(
+    title,
+    form(
+      '<div class="warning"><strong>' +
+        es(project ? p.name : phase ? phase.name : d!.name) +
+        "</strong><p>" +
+        (project
+          ? "Tous les PDF, révisions, relectures et l’accès client de ce projet seront supprimés."
+          : phase
+            ? empty
+              ? "Cette phase sera supprimée du projet."
+              : "La phase, tous ses PDF, révisions, commentaires et validations seront supprimés."
+            : "Toutes les révisions de ce document, leurs PDF, remarques et validations seront supprimés.") +
+        " Cette opération est définitive.</p></div>" +
+        (empty
+          ? ""
+          : "<p>Conservez les PDF annotés sur votre ordinateur avant de supprimer les données.</p>" +
+            '<a class="btn" href="/api/projects/' +
+            p.id +
+            '/export" download>' +
+            icon("download") +
+            " Télécharger le dossier ZIP avec les PDF annotés</a>" +
+            (scope === "document"
+              ? '<a class="btn" href="/api/documents/' +
+                id +
+                '/annotated" download>' +
+                icon("download") +
+                " Télécharger le PDF annoté actuel</a>"
+              : "") +
+            "<small>Les sauvegardes techniques antérieures suivent leur durée de conservation.</small>" +
+            field(
+              "confirmation",
+              "Saisissez SUPPRIMER pour confirmer",
+              "",
+              'required pattern="SUPPRIMER" autocomplete="off"',
+            )),
+      "Supprimer définitivement",
+    ),
+    async (data) => {
+      const result = await api<{ ok: boolean; pending_files: number }>(
+        (project ? "/projects/" : phase ? "/phases/" : "/documents/") + id,
+        "DELETE",
+        {
+          confirmation: empty ? "SUPPRIMER" : data.get("confirmation"),
+          ...(empty ? { empty_only: true } : {}),
+        },
+      );
+      dialog.close();
+      closePDF();
+      if (project) await dashboard();
+      else await openProject(p.id);
+      toast(
+        result.pending_files
+          ? "Données supprimées. Le nettoyage des fichiers restants est en cours."
+          : "Suppression effectuée.",
+      );
+    },
+  );
+}
 async function start() {
-  if (!state.auth) {
-    loginPage();
-    return;
-  }
-  if (slug()) {
-    if (state.auth!.role === "client") {
-      let p = await api<Project>("/projects/" + state.auth!.project_id);
-      if (p.slug !== slug()) {
-        state.auth = null;
-        loginPage();
-        return;
-      }
-      state.project = p;
-      let doc = Number(new URLSearchParams(location.search).get("document"));
-      if (doc && p.phases.some((f) => f.documents.some((d) => d.id === doc)))
-        await openDoc(doc);
-      else renderProject();
-    } else {
+  if (clientPage()) {
+    if (
+      state.auth?.role !== "client" ||
+      new URLSearchParams(location.search).has("access")
+    ) {
       state.auth = null;
       loginPage();
+      return;
     }
-  } else if (isAdmin()) await dashboard();
-  else await openProject(state.auth!.project_id!);
+    const p = await api<Project>("/projects/" + state.auth.project_id);
+    state.project = p;
+    const doc = Number(new URLSearchParams(location.search).get("document"));
+    if (doc && p.phases.some((f) => f.documents.some((d) => d.id === doc)))
+      await openDoc(doc);
+    else renderProject();
+  } else if (isAdmin()) {
+    await dashboard();
+    void refreshReviewAlerts();
+  } else {
+    state.auth = null;
+    loginPage();
+  }
 }
 async function action(el: HTMLElement & { disabled?: boolean }) {
   let id = Number(el.dataset.id);
   if (
-    ["open-doc", "back-project", "client-home", "logout", "dashboard"].includes(
-      el.dataset.action || "",
-    ) &&
+    [
+      "open-doc",
+      "open-alert-doc",
+      "open-revision",
+      "new-revision",
+      "back-project",
+      "client-home",
+      "logout",
+      "dashboard",
+    ].includes(el.dataset.action || "") &&
     unsent() &&
     !confirm("Quitter et abandonner les remarques non envoyées ?")
   )
     return;
   switch (el.dataset.action) {
+    case "review-alerts":
+      reviewAlertsModal();
+      break;
+    case "open-alert-doc":
+      dialog.close();
+      await openDoc(id);
+      break;
     case "dashboard":
       await dashboard();
       break;
@@ -1894,7 +2203,7 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       loginPage();
       break;
     case "new-project":
-      newProject();
+      await newProject();
       break;
     case "open-project":
       await openProject(id);
@@ -1902,31 +2211,56 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "project-edit":
       projectEdit();
       break;
-    case "reset-password":
-      resetPassword();
+    case "delete-project":
+      purgeModal("project");
       break;
-    case "share":
-      shareProject();
+    case "regenerate-link":
+      await manageClientAccess(true, el);
       break;
+    case "revoke-access":
+      await manageClientAccess(false, el);
+      break;
+    case "share": {
+      const p = state.project!;
+      const result = await api<{ link: string; expires_at: number }>(
+        "/projects/" + p.id + "/share-link",
+        "POST",
+        {},
+      );
+      if (state.project?.id === p.id && state.view === "project") {
+        p.access_expires_at = Math.max(
+          p.access_expires_at || 0,
+          result.expires_at,
+        );
+        renderProject();
+        shareProject(result);
+      }
+      break;
+    }
     case "copy-link":
       await copy($("#shareUrl").textContent || "");
       break;
-    case "copy-invite":
-      await copy(
-        "Lien de votre projet : " +
-          $("#shareUrl").textContent +
-          "\nMot de passe : " +
-          $("#sharePassword").textContent,
-      );
-      break;
     case "new-phase":
-      phaseModal();
+      await phaseModal();
       break;
     case "phase-edit":
-      phaseModal(id);
+      await phaseModal(id);
+      break;
+    case "delete-phase":
+      purgeModal("phase", id);
       break;
     case "upload":
       uploadModal(id);
+      break;
+    case "new-revision":
+      uploadModal(state.doc!.id, true);
+      break;
+    case "revision-history":
+      revisionHistory();
+      break;
+    case "open-revision":
+      dialog.close();
+      await openDoc(id);
       break;
     case "open-doc":
       await openDoc(id);
@@ -1945,13 +2279,14 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       await notifications();
       toast("Notification remise en file.");
       break;
+    case "smtp-settings":
+      await smtpModal();
+      break;
     case "admin-password":
       changeAdminPassword();
       break;
-    case "backup":
-      await api("/backups", "POST", {});
-      toast("Sauvegarde demandée.");
-      await refreshUpdatePanel();
+    case "portal-name":
+      changePortalName();
       break;
     case "check-update":
       await api("/update/check", "POST", {});
@@ -1994,71 +2329,71 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "select-comment":
       await selectComment(id);
       break;
-    case "general-comment":
     case "edit-comment": {
       if (!canWrite() || state.draft) break;
       const c = state.doc!.comments.find((c) => c.id === id && c.mine);
-      if (el.dataset.action === "edit-comment" && !c) break;
-      state.draft = c
-        ? { editId: id, page: c.page, x: c.x, y: c.y }
-        : { page: 0, x: 0, y: 0 };
+      if (!c || (unsent() && !confirm("Abandonner le commentaire en cours ?")))
+        break;
+      state.draft = { editId: id, page: c.page, x: c.x, y: c.y };
       renderComments();
-      $("#commentBody").value = c?.body || "";
+      $("#commentBody").value = c.body;
       $("#commentBody").focus();
       break;
     }
-    case "discard-comment": {
-      const comments = state.doc!.comments.filter(
-        (c) => c.id !== id || id >= 0,
-      );
-      comments.forEach((c, i) => {
-        c.number = i + 1;
-        if (c.id < 0) c.id = -c.number;
-      });
-      state.doc!.comments = comments;
-      state.selected = null;
-      renderComments();
-      renderPins();
+    case "delete-comment":
+      if (confirm("Supprimer cette remarque ?")) {
+        await api("/comments/" + id, "DELETE");
+        if (state.selected === id) state.selected = null;
+        await reloadDoc(true);
+        toast("Remarque supprimée.");
+      }
       break;
-    }
     case "cancel-draft":
-      state.draft = null;
+      clearComposer();
       renderPins();
       renderComments();
       break;
     case "send-comment": {
-      if (!isAdmin()) {
-        stageComment();
-        break;
-      }
-      let text = $("#commentBody").value.trim();
+      const text = $("#commentBody").value.trim();
       if (!text) {
         toast("Écrivez votre remarque.");
         break;
       }
       el.disabled = true;
+      $("#commentBody").disabled = true;
+      const reviewButton = document.querySelector<HTMLButtonElement>(
+        '[data-action="finish-review"], [data-action="studio-review"]',
+      );
+      if (reviewButton) reviewButton.disabled = true;
       try {
-        let r = await api<Created>(
-          "/documents/" + state.doc!.id + "/comments",
-          "POST",
-          state.draft?.page ? { ...state.draft, body: text } : { body: text },
-        );
-        state.draft = null;
-        await reloadDoc();
-        await selectComment(r.id);
+        const draft = state.draft;
+        let commentId: number;
+        if (draft?.editId) {
+          await api("/comments/" + draft.editId, "PATCH", { body: text });
+          commentId = draft.editId;
+        } else {
+          const created = await api<Created>(
+            "/documents/" + state.doc!.id + "/comments",
+            "POST",
+            draft?.page
+              ? { page: draft.page, x: draft.x, y: draft.y, body: text }
+              : { body: text },
+          );
+          commentId = created.id;
+        }
+        clearComposer();
+        state.filter = "all";
+        await reloadDoc(true);
+        await selectComment(commentId);
         toast("Remarque enregistrée.");
       } catch (e) {
         el.disabled = false;
+        if ($("#commentBody")) $("#commentBody").disabled = false;
+        if (reviewButton) reviewButton.disabled = false;
         throw e;
       }
       break;
     }
-    case "resolve":
-      await api("/comments/" + id + "/resolve", "POST", {
-        resolved: el.dataset.resolved === "1",
-      });
-      await reloadDoc();
-      break;
     case "refresh-doc":
       await reloadDoc();
       break;
@@ -2069,32 +2404,23 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
       });
       await reloadDoc();
       toast(
-        state.doc!.locked
-          ? "Relecture sauvegardée et verrouillée."
-          : "Document déverrouillé.",
+        state.doc!.locked ? "Relecture verrouillée." : "Document déverrouillé.",
       );
       break;
     case "doc-edit":
       documentEdit();
       break;
+    case "delete-document":
+      purgeModal("document");
+      break;
     case "finish-review":
       decisionModal();
       break;
-    case "reopen-review":
-      if (
-        confirm(
-          "Remettre ce document dans les documents à réviser du client ? Le document ne sera visible que s’il est déverrouillé.",
-        )
-      ) {
-        await api("/documents/" + state.doc!.id + "/decisions", "POST", {
-          status: "review",
-        });
-        await reloadDoc();
-        toast("Document remis en relecture.");
-      }
+    case "cancel-review":
+      cancelReviewModal();
       break;
-    case "decision-history":
-      decisionHistory();
+    case "studio-review":
+      studioReviewModal();
       break;
   }
 }
@@ -2126,6 +2452,7 @@ document.addEventListener("keydown", (e) => {
 });
 let resizeTimer: ReturnType<typeof setTimeout>;
 window.addEventListener("resize", () => {
+  updateCommentDivider();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (state.view === "viewer")
@@ -2134,9 +2461,10 @@ window.addEventListener("resize", () => {
 });
 setInterval(() => {
   if (state.view === "settings") refreshUpdatePanel();
+  void refreshReviewAlerts();
 }, 5000);
 setInterval(() => {
-  if (state.view === "viewer" && !state.draft && !hasPending() && !dialog.open)
+  if (state.view === "viewer" && !state.draft && !unsent() && !dialog.open)
     reloadDoc().catch((e) => {
       if ((e as { status?: number }).status === 401) {
         closePDF();
@@ -2146,7 +2474,7 @@ setInterval(() => {
       } else if ((e as { status?: number }).status === 404 && state.project)
         openProject(state.project!.id).catch(() => {});
     });
-}, 20000);
+}, 5000);
 (async () => {
   try {
     state.auth = await api<Auth>("/session");
