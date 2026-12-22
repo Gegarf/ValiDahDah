@@ -1,5 +1,11 @@
 # Historique
 
+## 0.9.2 — Organisation du projet et mise à jour PDF.js
+
+- Regroupement du backend Go dans `backend/` et gestion de PDF.js par npm, avec intégration de ses ressources à la compilation.
+- Regroupement de l’interface, des ressources publiques et de la configuration Vite et TypeScript dans `web/`.
+- Mise à jour de PDF.js vers la version 6.2.108 pour corriger la [CVE-2026-16633](https://github.com/advisories/GHSA-hq66-cqwq-w95j).
+
 ## 0.9.1 — Installation Docker simplifiée
 
 - Accès direct au portail Docker par l’adresse IP ou le nom du serveur, avec détection automatique de l’adresse visitée et port configurable.

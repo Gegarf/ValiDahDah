@@ -45,6 +45,27 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   }
   assert.ok(ready, "Le serveur doit démarrer");
+  for (const [asset, source] of [
+    ["pdf.min.mjs", "legacy/build/pdf.min.mjs"],
+    ["pdf.worker.min.mjs", "legacy/build/pdf.worker.min.mjs"],
+    ["LICENSE", "LICENSE"],
+    ["cmaps/78-EUC-H.bcmap", "cmaps/78-EUC-H.bcmap"],
+    [
+      "standard_fonts/LiberationSans-Regular.ttf",
+      "standard_fonts/LiberationSans-Regular.ttf",
+    ],
+    ["wasm/openjpeg.wasm", "wasm/openjpeg.wasm"],
+    ["iccs/CGATS001Compat-v2-micro.icc", "iccs/CGATS001Compat-v2-micro.icc"],
+  ]) {
+    const response = await fetch(`${base}/assets/vendor/pdfjs/${asset}`);
+    assert.equal(response.status, 200, asset);
+    assert.deepEqual(
+      Buffer.from(await response.arrayBuffer()),
+      await readFile(join("node_modules/pdfjs-dist", source)),
+      asset,
+    );
+  }
+  console.log("Ressources PDF.js embarquées : OK");
   assert.equal(
     (await (await fetch(base + "/api/setup")).json()).required,
     true,

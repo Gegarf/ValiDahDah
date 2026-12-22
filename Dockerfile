@@ -3,9 +3,7 @@ FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY index.html tsconfig.web.json vite.config.ts ./
 COPY web/ web/
-COPY public/ public/
 RUN npm run build:web
 
 FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm AS build
@@ -14,9 +12,9 @@ ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY *.go schema.sql ./
-COPY --from=web /src/dist/web dist/web
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -buildvcs=false -trimpath -ldflags="-s -w" -o /out/validahdah .
+COPY backend/*.go backend/schema.sql backend/
+COPY --from=web /src/backend/dist/web backend/dist/web
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -buildvcs=false -trimpath -ldflags="-s -w" -o /out/validahdah ./backend
 
 FROM debian:bookworm-slim
 LABEL org.opencontainers.image.source="https://github.com/Gegarf/ValiDahDah"

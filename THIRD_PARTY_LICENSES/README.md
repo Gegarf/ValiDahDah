@@ -1,5 +1,5 @@
 # Dépendances Go
-Licences incluses pour la distribution des exécutables autonomes. Les ressources PDF.js ont leurs licences propres dans public/assets/vendor/pdfjs.
+Licences incluses pour la distribution des exécutables autonomes. PDF.js (pdfjs-dist) est récupéré via npm et ses ressources, avec leurs licences propres, sont intégrées à l'exécutable dans `assets/vendor/pdfjs` lors de la compilation de l'interface.
 
 - github.com/clipperhouse/uax29/v2 v2.7.0 — github.com_clipperhouse_uax29_v2/
 - github.com/dustin/go-humanize v1.1.0 — github.com_dustin_go-humanize/

@@ -1,4 +1,4 @@
-import type { Doc, PdfJs, Project } from "./types";
+import type { Doc, PdfJs, PdfLoadingTask, Project } from "./types";
 import {
   $,
   api,
@@ -27,6 +27,7 @@ import { openProject, refreshReviewAlerts } from "./projects";
 const pdfModuleUrl = "/assets/vendor/pdfjs/pdf.min.mjs";
 
 let pdfjsPromise: Promise<PdfJs> | undefined;
+let pdfLoadingTask: PdfLoadingTask | null = null;
 
 function loadPDFJs() {
   return (pdfjsPromise ??= import(/* @vite-ignore */ pdfModuleUrl).then(
@@ -101,10 +102,9 @@ function closePDF() {
     state.renderTask?.cancel();
   } catch {}
   state.renderTask = null;
-  if (state.pdf) {
-    state.pdf.destroy().catch(() => {});
-    state.pdf = null;
-  }
+  pdfLoadingTask?.destroy().catch(() => {});
+  pdfLoadingTask = null;
+  state.pdf = null;
   state.doc = null;
   state.draft = null;
   state.selected = null;
@@ -130,7 +130,7 @@ async function openDoc(id: number) {
   try {
     const pdfjs = await loadPDFJs();
     if (token !== state.renderToken) return;
-    let pdf = await pdfjs.getDocument({
+    const loadingTask = pdfjs.getDocument({
       url: previewURL("/api/documents/" + id + "/file"),
       cMapUrl: "/assets/vendor/pdfjs/cmaps/",
       cMapPacked: true,
@@ -140,13 +140,18 @@ async function openDoc(id: number) {
       disableRange: false,
       disableStream: false,
       isEvalSupported: false,
-    }).promise;
+    });
+    pdfLoadingTask = loadingTask;
+    const pdf = await loadingTask.promise;
     if (
       state.renderToken !== token ||
       state.doc?.id !== docId ||
       state.view !== "viewer"
     ) {
-      await pdf.destroy();
+      if (pdfLoadingTask === loadingTask) {
+        pdfLoadingTask = null;
+        await loadingTask.destroy();
+      }
       return;
     }
     state.pdf = pdf;

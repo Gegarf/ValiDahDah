@@ -136,11 +136,14 @@ export interface PdfPage {
 }
 export interface Pdf {
   getPage(page: number): Promise<PdfPage>;
+}
+export interface PdfLoadingTask {
+  promise: Promise<Pdf>;
   destroy(): Promise<void>;
 }
 export interface PdfJs {
   GlobalWorkerOptions: { workerSrc: string };
-  getDocument(options: Record<string, unknown>): { promise: Promise<Pdf> };
+  getDocument(options: Record<string, unknown>): PdfLoadingTask;
 }
 export interface State {
   auth: Auth | null;

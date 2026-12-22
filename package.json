@@ -1,26 +1,26 @@
 {
   "name": "validahdah",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24 <25"
   },
   "scripts": {
-    "build": "npm run build:web && go build -buildvcs=false -trimpath -o bin/validahdah .",
-    "typecheck": "tsc -p tsconfig.web.json",
-    "build:web": "npm run typecheck && vite build",
+    "build": "npm run build:web && go build -buildvcs=false -trimpath -o bin/validahdah ./backend",
+    "typecheck": "tsc -p web/tsconfig.json",
+    "build:web": "npm run typecheck && vite build --config web/vite.config.ts",
     "start": "./bin/validahdah",
-    "dev": "npm run build:web && go run -buildvcs=false .",
+    "dev": "npm run build:web && go run -buildvcs=false ./backend",
     "test": "node tests/run.mjs",
     "test:browser": "node tests/run.mjs --browser",
     "test:supervisor": "bash tests/update-supervisor.sh && bash tests/install.sh",
-    "check": "npm ci && npm run build:web && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/validahdah . && npm test && npm run test:browser && npm run test:supervisor",
-    "format": "prettier --write web tests/*.mjs *.json *.ts .github/workflows/ci.yml && gofmt -w ."
+    "check": "npm ci && npm run build:web && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/validahdah ./backend && npm test && npm run test:browser && npm run test:supervisor",
+    "format": "prettier --write web tests/*.mjs *.json .github/workflows/ci.yml && gofmt -w backend"
   },
-  "dependencies": {},
   "devDependencies": {
     "@types/node": "^24.10.0",
+    "pdfjs-dist": "6.2.108",
     "playwright": "^1.56.1",
     "prettier": "^3.10.3",
     "typescript": "^5.9.3",

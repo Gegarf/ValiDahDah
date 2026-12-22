@@ -309,7 +309,7 @@ async function run() {
   );
   assert.equal((await admin.call("/settings")).portal_name, "ValiDahDah");
   assert.equal((await admin.call("/settings")).studio_name, "DahDah Studio");
-  const logo = await fs.readFile("public/assets/dahdahstudio_logo.png");
+  const logo = await fs.readFile("web/public/assets/dahdahstudio_logo.png");
   await admin.call("/settings/identity", "PATCH", {
     portal_name: "Portail test",
     studio_name: "Organisation test",

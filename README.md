@@ -4,7 +4,7 @@
 
 **Portail privé de relecture et de validation PDF**
 
-[![Version](https://img.shields.io/badge/version-0.9.1-a1732c?style=flat-square)](https://github.com/Gegarf/ValiDahDah/releases/latest)
+[![Version](https://img.shields.io/badge/version-0.9.2-a1732c?style=flat-square)](https://github.com/Gegarf/ValiDahDah/releases/latest)
 ![Plateforme](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-020202?style=flat-square)
 ![Architecture](https://img.shields.io/badge/Go%20%2B%20SQLite-autonome-020202?style=flat-square)
 ![Docker](https://img.shields.io/badge/Docker-Compose-020202?style=flat-square)
@@ -67,7 +67,7 @@ Les variables suivantes sont facultatives. Vous pouvez les renseigner dans un fi
 | `PORT` | `8088` | Port publié sur le serveur |
 | `PUBLIC_URL` | Adresse visitée | Adresse publique HTTPS pour les liens clients et les envois d’e-mails |
 | `BIND_ADDRESS` | `0.0.0.0` | Adresse d’écoute du port publié, par exemple `127.0.0.1` pour un proxy local |
-| `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v0.9.1` |
+| `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v0.9.2` |
 | `ADMIN_PASSWORD` | Vide | Initialisation du mot de passe à la première visite |
 
 Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Les journaux du conteneur sont limités à trois fichiers de 10 Mo. Lors de la première publication, rendez le paquet `validahdah` public dans les paramètres GitHub Packages pour permettre le téléchargement direct de l'image.
@@ -87,7 +87,7 @@ Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de pa
 > [!IMPORTANT]
 > Le proxy doit autoriser les téléversements d’au moins 51 Mio et masquer les chemins privés `/r/` dans ses journaux.
 
-Pour une première installation, utilisez un dossier de données neuf. La version 0.9.1 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
+Pour une première installation, utilisez un dossier de données neuf. La version 0.9.2 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
 
 ## Maintenance
 
@@ -135,6 +135,18 @@ Vous pouvez également redéployer la stack depuis votre interface de gestion Do
 ### Publication des versions
 
 Créez manuellement le tag `vX.Y.Z` et publiez la release stable correspondante sur GitHub. Le workflow vérifie les versions, exécute les tests, joint les binaires et leurs sommes de contrôle, puis publie les images Docker avec le tag de version et `latest`.
+
+## Développement
+
+Le backend Go se trouve dans `backend/`. Le dossier `web/` regroupe l’interface, ses ressources publiques et sa configuration de compilation. Les scripts d’installation se trouvent dans `deploy/` et les tests d’intégration dans `tests/`. PDF.js est installé par npm et ses ressources sont intégrées au binaire lors de la compilation.
+
+```bash
+npm ci
+npm run build
+npm start
+```
+
+La commande `npm run check` exécute la compilation et les tests.
 
 ---
 
