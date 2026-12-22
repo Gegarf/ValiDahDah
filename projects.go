@@ -46,7 +46,7 @@ func (a *App) registerProjects(m *http.ServeMux) {
 			revokeClientAccess(q, p)
 			run(q, "UPDATE projects SET access_enabled=1 WHERE id=?", p)
 			audit(q, p, s.Name, "Lien client régénéré", "Anciens liens et sessions révoqués")
-			return a.shareClientLink(q, p)
+			return a.shareClientLink(q, p, a.cfg.requestURL(r))
 		})
 	})
 	a.route(m, "POST /api/projects/{id}/revoke-access", func(w http.ResponseWriter, r *http.Request) any {
@@ -66,7 +66,7 @@ func (a *App) registerProjects(m *http.ServeMux) {
 				run(q, "UPDATE projects SET access_enabled=1 WHERE id=?", p)
 				audit(q, p, s.Name, "Lien client créé", "Valide jusqu’à révocation")
 			}
-			return a.shareClientLink(q, p)
+			return a.shareClientLink(q, p, a.cfg.requestURL(r))
 		})
 	})
 	a.route(m, "POST /api/projects/{id}/phases", a.createPhase)
@@ -79,7 +79,7 @@ func (a *App) createProject(w http.ResponseWriter, r *http.Request) any {
 	return transact(a.db, func(q Store) any {
 		p := insert(q, "INSERT INTO projects(name,email,created_at) VALUES(?,?,?)", name, mail, now())
 		audit(q, p, s.Name, "Création du projet", name)
-		result := a.shareClientLink(q, p)
+		result := a.shareClientLink(q, p, a.cfg.requestURL(r))
 		result["id"] = p
 		return result
 	})

@@ -4,10 +4,10 @@ services:
     pull_policy: always
     restart: unless-stopped
     environment:
-      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-8088}}
+      PUBLIC_URL: ${PUBLIC_URL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8088}:8088"
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8088}:8088"
     volumes:
       - data:/var/lib/validahdah-go
     read_only: true
@@ -18,6 +18,11 @@ services:
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   data:

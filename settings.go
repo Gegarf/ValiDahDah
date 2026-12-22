@@ -143,6 +143,9 @@ func (a *App) registerSettings(m *http.ServeMux) {
 			if num(p["access_enabled"]) == 0 {
 				fail(409, "L’accès client est coupé.")
 			}
+			if a.cfg.PublicURL == "" {
+				bad("Configurez l’adresse publique du portail (PUBLIC_URL) avant d’envoyer un e-mail.")
+			}
 			run(q, "INSERT INTO notifications(project_id,document_id,email,kind,created_at) VALUES(?,?,?,?,?)", d["project_id"], id, p["email"], kind, now())
 			return ok()
 		})
@@ -165,7 +168,7 @@ func (a *App) registerSettings(m *http.ServeMux) {
 			bad("Modèle invalide.")
 		}
 		n["subject"], n["body"] = emailTemplates(a.db).message(kind)
-		n["link"] = a.cfg.PublicURL + "/r/[lien privé généré à l’envoi]"
+		n["link"] = a.cfg.requestURL(r) + "/r/[lien privé généré à l’envoi]"
 		n["organisation"] = studioName(a.db)
 		subject, message := renderMail(n, portalName(a.db))
 		n["subject"], n["body"] = subject, message
@@ -178,7 +181,7 @@ func (a *App) registerSettings(m *http.ServeMux) {
 	})
 	a.route(m, "GET /api/settings", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, false)
-		return Row{"version": version, "portal_name": portalName(a.db), "studio_name": studioName(a.db), "public_url": a.cfg.PublicURL, "smtp_configured": a.cfg.smtpSettings().Host != "", "updates_enabled": a.cfg.Updates, "update_pending": exists(filepath.Join(a.cfg.DataDir, "update-request")), "check_pending": exists(filepath.Join(a.cfg.DataDir, "update-check-request")), "update_status": a.controlStatus(a.cfg.StatusPath)}
+		return Row{"version": version, "portal_name": portalName(a.db), "studio_name": studioName(a.db), "public_url": a.cfg.requestURL(r), "smtp_configured": a.cfg.smtpSettings().Host != "", "updates_enabled": a.cfg.Updates, "update_pending": exists(filepath.Join(a.cfg.DataDir, "update-request")), "check_pending": exists(filepath.Join(a.cfg.DataDir, "update-check-request")), "update_status": a.controlStatus(a.cfg.StatusPath)}
 	})
 	a.route(m, "POST /api/update/check", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, true)

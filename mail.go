@@ -66,6 +66,9 @@ func (a *App) mailTick() {
 // Every delivery receives a reusable, independent link. Pending mail cannot
 // create access for a project whose access has been cut.
 func (a *App) nextNotification() Row {
+	if a.cfg.PublicURL == "" {
+		return nil
+	}
 	return transact(a.db, func(q Store) any {
 		n := first(q, `SELECT n.id,n.project_id,n.email,n.attempts,n.document_id,n.kind,p.name AS project,d.name AS doc
 		 FROM notifications n JOIN projects p ON p.id=n.project_id JOIN documents d ON d.id=n.document_id

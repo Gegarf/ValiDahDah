@@ -31,6 +31,7 @@ COPY THIRD_PARTY_LICENSES/ /usr/share/doc/validahdah/licenses/
 WORKDIR /opt/validahdah
 ENV HOST=0.0.0.0 \
     PORT=8088 \
+    PUBLIC_URL="" \
     DATA_DIR=/var/lib/validahdah-go/data \
     UPDATE_ENABLED=0
 USER 10001:10001

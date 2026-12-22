@@ -1,5 +1,11 @@
 # Historique
 
+## 0.9.1 — Installation Docker simplifiée
+
+- Accès direct au portail Docker par l’adresse IP ou le nom du serveur, avec détection automatique de l’adresse visitée et port configurable.
+- Rotation des journaux Docker limitée à trois fichiers de 10 Mo et attente du démarrage avec `--wait` dans les commandes d’installation et de mise à jour.
+- Guide Docker Compose générique et tests de l’adresse automatique, des paramètres Docker et des liens de partage.
+
 ## 0.9.0 — Déploiement simplifié et paramètres mobiles
 
 - Publication des images Docker Linux amd64 et arm64 sur GitHub Container Registry lors des releases stables manuelles (tags versionnés et `latest`).

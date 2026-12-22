@@ -4,7 +4,7 @@
 
 **Portail privé de relecture et de validation PDF**
 
-[![Version](https://img.shields.io/badge/version-0.9.0-a1732c?style=flat-square)](https://github.com/Gegarf/ValiDahDah/releases/latest)
+[![Version](https://img.shields.io/badge/version-0.9.1-a1732c?style=flat-square)](https://github.com/Gegarf/ValiDahDah/releases/latest)
 ![Plateforme](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-020202?style=flat-square)
 ![Architecture](https://img.shields.io/badge/Go%20%2B%20SQLite-autonome-020202?style=flat-square)
 ![Docker](https://img.shields.io/badge/Docker-Compose-020202?style=flat-square)
@@ -34,7 +34,7 @@ ValiDahDah centralise les échanges entre un studio et ses clients, du partage d
 
 ## Installation
 
-Serveur Linux x86-64 ou ARM64 avec un proxy inverse HTTPS. Le binaire autonome embarque l’interface et SQLite. Choisissez le mode de déploiement adapté au serveur.
+Serveur Linux x86-64 ou ARM64. Le binaire autonome embarque l’interface et SQLite. Choisissez le mode de déploiement adapté au serveur. Un proxy inverse HTTPS est nécessaire pour l’accès client en production.
 
 | Installation native | Docker Compose |
 | --- | --- |
@@ -52,25 +52,25 @@ curl -fsSL https://github.com/Gegarf/ValiDahDah/releases/latest/download/validah
 
 Récupérez le fichier [compose.yaml](compose.yaml) ([télécharger depuis la dernière release stable](https://github.com/Gegarf/ValiDahDah/releases/latest/download/compose.yaml)). L'image `ghcr.io/gegarf/validahdah:latest` est disponible pour Linux amd64 et arm64.
 
-Configurez les variables suivantes dans un fichier `.env` à côté de `compose.yaml` ou dans votre interface de gestion Docker.
+Lancez directement le service depuis le dossier contenant `compose.yaml`.
+
+```bash
+docker compose up -d --wait
+```
+
+Vous pouvez également importer le fichier Compose dans une interface de gestion Docker compatible. L'image est téléchargée automatiquement. Ouvrez `http://<IP-ou-nom-du-serveur>:8088` pour initialiser le portail.
+
+Les variables suivantes sont facultatives. Vous pouvez les renseigner dans un fichier `.env` ou dans votre interface de gestion Docker.
 
 | Variable | Défaut | Usage |
 | --- | --- | --- |
 | `PORT` | `8088` | Port publié sur le serveur |
-| `PUBLIC_URL` | `http://localhost:<PORT>` | Adresse publique HTTPS du portail |
-| `BIND_ADDRESS` | `127.0.0.1` | Adresse d'écoute du port publié, par exemple `0.0.0.0` si le proxy n’a pas accès à la boucle locale du serveur |
-| `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v0.9.0` |
+| `PUBLIC_URL` | Adresse visitée | Adresse publique HTTPS pour les liens clients et les envois d’e-mails |
+| `BIND_ADDRESS` | `0.0.0.0` | Adresse d’écoute du port publié, par exemple `127.0.0.1` pour un proxy local |
+| `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v0.9.1` |
 | `ADMIN_PASSWORD` | Vide | Initialisation du mot de passe à la première visite |
 
-Depuis le dossier contenant `compose.yaml`, lancez la commande suivante.
-
-```bash
-docker compose up -d
-```
-
-Vous pouvez également importer le fichier Compose dans une interface de gestion Docker compatible et y déployer la stack. L'image est téléchargée automatiquement.
-
-Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Lors de la première publication, rendez le paquet `validahdah` public dans les paramètres GitHub Packages pour permettre le téléchargement direct de l'image.
+Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Les journaux du conteneur sont limités à trois fichiers de 10 Mo. Lors de la première publication, rendez le paquet `validahdah` public dans les paramètres GitHub Packages pour permettre le téléchargement direct de l'image.
 
 ### Configurer le portail
 
@@ -79,15 +79,15 @@ Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de pa
 | Port local | `8088` |
 | Adresse du service | `http://127.0.0.1:8088` |
 
-1. Renseignez les paramètres de l’installation et l’URL publique HTTPS.
-2. Configurez le proxy inverse vers l’adresse locale du service.
+1. Pour le partage client et les e-mails, configurez l’adresse publique HTTPS (`PUBLIC_URL` en Docker).
+2. Configurez le proxy inverse vers le service. En Docker, l’administration est accessible directement en HTTP sur le réseau local dès le démarrage.
 3. Ouvrez immédiatement le portail pour initialiser le mot de passe administrateur.
 4. Configurez l’identité et le SMTP dans **Paramètres**.
 
 > [!IMPORTANT]
 > Le proxy doit autoriser les téléversements d’au moins 51 Mio et masquer les chemins privés `/r/` dans ses journaux.
 
-Pour une première installation, utilisez un dossier de données neuf. La version 0.9.0 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
+Pour une première installation, utilisez un dossier de données neuf. La version 0.9.1 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
 
 ## Maintenance
 
@@ -127,7 +127,7 @@ sudo systemctl status validahdah-go
 Depuis le dossier contenant `compose.yaml`, récupérez l'image de la version souhaitée et redéployez le service avec la commande suivante. Si `IMAGE_TAG` désigne une version précise, actualisez cette variable au préalable.
 
 ```bash
-docker compose up -d --pull always
+docker compose up -d --pull always --wait
 ```
 
 Vous pouvez également redéployer la stack depuis votre interface de gestion Docker en demandant le téléchargement de l'image. Le volume de données est conservé.

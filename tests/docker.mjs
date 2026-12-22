@@ -16,9 +16,9 @@ const env = {
   ...process.env,
   COMPOSE_PROJECT_NAME: `validahdah-docker-test-${process.pid}`,
   PORT: String(port),
-  BIND_ADDRESS: "127.0.0.1",
+  BIND_ADDRESS: "",
   IMAGE_TAG: "ci-test",
-  PUBLIC_URL: base,
+  PUBLIC_URL: "",
   ADMIN_PASSWORD: "",
 };
 const version = JSON.parse(await readFile("package.json", "utf8")).version;
@@ -47,6 +47,16 @@ async function api(path, method = "GET", body, expected = 200) {
 }
 
 try {
+  const config = JSON.parse(
+    execFileSync("docker", ["compose", "config", "--format", "json"], {
+      env,
+      encoding: "utf8",
+    }),
+  ).services.validahdah;
+  assert.equal(config.ports[0].host_ip, "0.0.0.0");
+  assert.equal(config.logging.driver, "json-file");
+  assert.equal(config.logging.options["max-size"], "10m");
+  assert.equal(config.logging.options["max-file"], "3");
   execFileSync(
     "docker",
     ["build", "-t", "ghcr.io/gegarf/validahdah:ci-test", "."],
@@ -67,13 +77,16 @@ try {
   assert.equal((await api("/setup")).required, true);
   await api("/setup", "POST", { password, confirm_password: password });
   await api("/login", "POST", { password });
-  assert.equal((await api("/settings")).updates_enabled, false);
+  const settings = await api("/settings");
+  assert.equal(settings.updates_enabled, false);
+  assert.equal(settings.public_url, base);
   await api("/update", "POST", {}, 400);
 
   const project = await api("/projects", "POST", {
     name: "Projet Docker",
     email: "client@example.com",
   });
+  assert.equal(new URL(project.link).origin, base);
   const phase = await api(`/projects/${project.id}/phases`, "POST", {
     name: "Esquisse",
   });
@@ -86,6 +99,7 @@ try {
   );
   const doc = await api(`/phases/${phase.id}/documents`, "POST", form);
   assert.equal(doc.pages, 2);
+  await api(`/documents/${doc.id}/notify`, "POST", { kind: "document" }, 400);
 
   compose(
     "up",

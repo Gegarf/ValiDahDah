@@ -121,6 +121,7 @@ func (a *App) issueSession(w http.ResponseWriter, r *http.Request, s Session, ex
 		return nil
 	})
 	cookie := a.cookie(raw, false)
+	cookie.Secure = cookie.Secure || r.TLS != nil
 	cookie.Expires = time.Unix(expires, 0)
 	cookie.MaxAge = int(expires - unix())
 	if s.Role == "client" {
@@ -235,7 +236,7 @@ func (a *App) shareSigningKey() []byte {
 }
 
 // Derive the share link from an independent server key and a random project nonce.
-func (a *App) shareClientLink(q Store, project int64) Row {
+func (a *App) shareClientLink(q Store, project int64, publicURL string) Row {
 	key := a.shareSigningKey()
 	nonce := str(one(q, "SELECT share_nonce FROM projects WHERE id=?", project)["share_nonce"])
 	if nonce == "" {
@@ -246,7 +247,7 @@ func (a *App) shareClientLink(q Store, project int64) Row {
 	mac.Write([]byte(nonce))
 	token := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	run(q, "INSERT OR IGNORE INTO client_links(token_hash,project_id) VALUES(?,?)", digest(token), project)
-	return Row{"link": a.cfg.PublicURL + "/r/" + token}
+	return Row{"link": publicURL + "/r/" + token}
 }
 func revokeClientAccess(q Store, project int64) {
 	run(q, "UPDATE projects SET access_enabled=0,share_nonce='' WHERE id=?", project)
