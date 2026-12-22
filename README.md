@@ -48,11 +48,11 @@ Serveur Linux x86-64 ou ARM64 avec un proxy inverse HTTPS. Le binaire autonome e
 curl -fsSL https://github.com/Gegarf/ValiDahDah/releases/latest/download/validahdah-install.sh | bash
 ```
 
-### Installation Docker Compose (Dockhand)
+### Installation Docker Compose
 
-Copiez le contenu de [compose.yaml](compose.yaml) ([télécharger depuis la dernière release stable](https://github.com/Gegarf/ValiDahDah/releases/latest/download/compose.yaml)) dans une nouvelle stack Dockhand et déployez-la. L'image `ghcr.io/gegarf/validahdah:latest` est téléchargée automatiquement. Elle est disponible pour Linux amd64 et arm64.
+Récupérez le fichier [compose.yaml](compose.yaml) ([télécharger depuis la dernière release stable](https://github.com/Gegarf/ValiDahDah/releases/latest/download/compose.yaml)). L'image `ghcr.io/gegarf/validahdah:latest` est disponible pour Linux amd64 et arm64.
 
-Variables de la stack disponibles selon vos besoins.
+Configurez les variables suivantes dans un fichier `.env` à côté de `compose.yaml` ou dans votre interface de gestion Docker.
 
 | Variable | Défaut | Usage |
 | --- | --- | --- |
@@ -62,7 +62,15 @@ Variables de la stack disponibles selon vos besoins.
 | `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v0.9.0` |
 | `ADMIN_PASSWORD` | Vide | Initialisation du mot de passe à la première visite |
 
-Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Lors de la première publication, rendez le paquet `validahdah` public dans les paramètres GitHub Packages pour que Dockhand puisse le télécharger directement.
+Depuis le dossier contenant `compose.yaml`, lancez la commande suivante.
+
+```bash
+docker compose up -d
+```
+
+Vous pouvez également importer le fichier Compose dans une interface de gestion Docker compatible et y déployer la stack. L'image est téléchargée automatiquement.
+
+Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Lors de la première publication, rendez le paquet `validahdah` public dans les paramètres GitHub Packages pour permettre le téléchargement direct de l'image.
 
 ### Configurer le portail
 
@@ -116,11 +124,13 @@ sudo systemctl status validahdah-go
 
 ### Docker Compose
 
-Redéployez la stack dans Dockhand en récupérant l'image la plus récente. Le volume de données est conservé. En ligne de commande, l'équivalent est le suivant.
+Depuis le dossier contenant `compose.yaml`, récupérez l'image de la version souhaitée et redéployez le service avec la commande suivante. Si `IMAGE_TAG` désigne une version précise, actualisez cette variable au préalable.
 
 ```bash
 docker compose up -d --pull always
 ```
+
+Vous pouvez également redéployer la stack depuis votre interface de gestion Docker en demandant le téléchargement de l'image. Le volume de données est conservé.
 
 ### Publication des versions
 
