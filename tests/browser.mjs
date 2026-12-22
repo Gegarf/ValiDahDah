@@ -600,13 +600,41 @@ try {
   await a.screenshot({
     path: (process.env.TEST_ARTIFACTS || "/tmp") + "/validah-go-settings.png",
   });
+  const desktopViewport = a.viewportSize();
+  await a.setViewportSize({ width: 320, height: 640 });
+  const assertMobileWidth = async () => {
+    if (
+      await a.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+    )
+      throw Error("Débordement horizontal des paramètres sur smartphone");
+    if (await a.locator("dialog[open]").count()) {
+      if (
+        await a
+          .locator("dialog")
+          .evaluate((el) => el.scrollWidth > el.clientWidth)
+      )
+        throw Error("Débordement horizontal de la fenêtre sur smartphone");
+    }
+  };
+  await assertMobileWidth();
+  for (const name of [
+    "Configurer SMTP",
+    "Modèles d’e-mails",
+    "Modifier le mot de passe administrateur",
+  ]) {
+    await a.getByRole("button", { name, exact: true }).click();
+    await assertMobileWidth();
+    await a.getByRole("button", { name: "Annuler", exact: true }).click();
+  }
   await a.getByRole("button", { name: "Modifier l’identité" }).click();
+  await assertMobileWidth();
   await a.locator("dialog input[name=portal_name]").fill("DahDah Relecture");
   await a
     .locator("dialog input[name=studio_name]")
     .fill("Organisation navigateur");
   await a.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await a.getByText("Identité enregistrée.", { exact: true }).waitFor();
+  if (desktopViewport) await a.setViewportSize(desktopViewport);
   if ((await a.title()) !== "DahDah Relecture — Organisation navigateur")
     throw Error("Titre administrateur non personnalisé");
   await a

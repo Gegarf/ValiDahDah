@@ -76,7 +76,7 @@ function updatePanel(s: Settings) {
             es(u.release_notes) +
             "</p></details>"
           : "") +
-        '<div class="rule"></div><div class="row" style="flex-wrap:wrap">' +
+        '<div class="rule"></div><div class="settings-actions">' +
         btn(
           "check-update",
           "Rechercher une mise à jour",
@@ -258,7 +258,7 @@ async function settings() {
       (s.smtp_configured
         ? '<span class="pill approved">Configuré</span>'
         : '<span class="pill changes">Non configuré</span>') +
-      '</p><div class="row" style="margin-top:12px">' +
+      '</p><div class="settings-actions" style="margin-top:12px">' +
       btn("smtp-settings", "Configurer SMTP", "mail") +
       (s.smtp_configured ? btn("smtp-test", "Tester SMTP", "check") : "") +
       btn("email-templates", "Modèles d’e-mails", "edit") +

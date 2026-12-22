@@ -1,5 +1,11 @@
 # Historique
 
+## 0.9.0 — Déploiement simplifié et paramètres mobiles
+
+- Publication des images Docker Linux amd64 et arm64 sur GitHub Container Registry lors des releases stables manuelles (tags versionnés et `latest`).
+- Déploiement direct dans Dockhand avec un fichier Compose autonome, port configurable et volume de données persistant. Suppression de la procédure Docker de copie technique et restauration.
+- Tests Docker réactivés dans GitHub Actions et paramètres adaptés aux écrans tactiles.
+
 ## 0.8.7 — Déploiement Docker
 
 - Installation supplémentaire avec Docker Compose, image autonome et volumes persistants pour les données et les copies techniques.

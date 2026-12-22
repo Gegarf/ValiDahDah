@@ -99,7 +99,6 @@ chmod +x "$tmp/bin/"*
 installer="$tmp/deploy/install.sh"
 # Refus des entrées invalides et d'un port occupé, puis installation HTTPS.
 printf '80\n9999\n\nhttp://public.example\nhttps://portal.example/\n-1\n\n' | bash "$installer"
-[[ ! -e "$tmp/etc/deploy.conf" ]]
 grep -Fxq 'PORT=8088' "$tmp/etc/app.env"
 grep -Fxq 'PUBLIC_URL=https://portal.example' "$tmp/etc/app.env"
 grep -Fxq 'SECURE_COOKIE=1' "$tmp/etc/app.env"
@@ -112,7 +111,6 @@ printf 'données de test' > "$tmp/data/pdf/document.pdf"
 # Modifier les valeurs, conserver les autres réglages et les PDF, sans mise à jour.
 printf '8090\nhttps://new.example\n30\n\n' | bash "$installer"
 grep -Fxq 'PORT=8090' "$tmp/etc/app.env"
-[[ ! -e "$tmp/etc/deploy.conf" ]]
 grep -Fxq 'PUBLIC_URL=https://new.example' "$tmp/etc/app.env"
 grep -Fxq 'KEEP_BACKUP_DAYS=30' "$tmp/etc/app.env"
 grep -Fxq 'ADMIN_PASSWORD=fixture' "$tmp/etc/app.env"
@@ -121,25 +119,19 @@ grep -Fxq 'ADMIN_PASSWORD=fixture' "$tmp/etc/app.env"
 # Entrée conserve les valeurs et le port actuellement utilisé par le service.
 printf '\n\n\n\n' | bash "$installer"
 grep -Fxq 'PUBLIC_URL=https://new.example' "$tmp/etc/app.env"
-# Simuler une installation qui utilise encore deux fichiers, avec un secret
-# conservé dans app.env et les paramètres du superviseur dans deploy.conf.
-grep -E '^(REPOSITORY|ARCH|PORT|KEEP_BACKUP_DAYS)=' "$tmp/etc/app.env" > "$tmp/etc/deploy.conf"
-sed -i -E '/^(REPOSITORY|ARCH|KEEP_BACKUP_DAYS)=/d' "$tmp/etc/app.env"
+# Simuler un superviseur précédent pour vérifier le retour arrière.
 printf '#!/bin/sh\n# Ancien superviseur\n' > "$tmp/lib/maintenance.sh"
 cp "$tmp/lib/maintenance.sh" "$tmp/maintenance.previous"
 # Reconfiguration échouée : restauration de la configuration et de l'ancien superviseur.
 cp "$tmp/etc/app.env" "$tmp/app.previous"
-cp "$tmp/etc/deploy.conf" "$tmp/deploy.previous"
 printf '9898\n' > "$tmp/fail-port"
 if printf '9898\nhttps://failed.example\n5\nn\n' | bash "$installer"; then echo "Le redémarrage simulé devait échouer"; exit 1; fi
 cmp "$tmp/etc/app.env" "$tmp/app.previous"
-cmp "$tmp/etc/deploy.conf" "$tmp/deploy.previous"
 cmp "$tmp/lib/maintenance.sh" "$tmp/maintenance.previous"
 [[ "$(cat "$tmp/active-port")" == 8090 ]]
 rm "$tmp/fail-port"
-# Migration réussie : fusion, suppression du fichier devenu inutile et conservation du secret.
+# Reconfiguration réussie et conservation du secret.
 printf '\n\n\n\n' | bash "$installer"
-[[ ! -e "$tmp/etc/deploy.conf" ]]
 grep -Fxq 'KEEP_BACKUP_DAYS=30' "$tmp/etc/app.env"
 grep -Fxq 'REPOSITORY=Gegarf/ValiDahDah' "$tmp/etc/app.env"
 grep -Fxq 'ADMIN_PASSWORD=fixture' "$tmp/etc/app.env"
@@ -155,7 +147,7 @@ printf '8101\n\n\nn\n' | bash "$installer"
 grep -Fxq 'PUBLIC_URL=http://localhost:8101' "$tmp/etc/app.env"
 if printf '8102\n' | bash "$installer"; then echo "L'annulation devait échouer"; exit 1; fi
 grep -Fxq 'PORT=8101' "$tmp/etc/app.env"
-echo "Installateur : OK (configuration unique, migration, conservation des données, rollback et mise à jour sur demande)"
+echo "Installateur : OK (configuration unique, conservation des données, rollback et mise à jour sur demande)"
 
 # Restaurer dans un espace isolé, conserver SMTP et les données précédentes.
 sed -e '/^\[\[ \$EUID -eq 0 \]\]/d' \

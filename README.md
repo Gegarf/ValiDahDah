@@ -4,7 +4,7 @@
 
 **Portail privé de relecture et de validation PDF**
 
-[![Version](https://img.shields.io/badge/version-0.8.7-a1732c?style=flat-square)](https://github.com/Gegarf/ValiDahDah/releases/latest)
+[![Version](https://img.shields.io/badge/version-0.9.0-a1732c?style=flat-square)](https://github.com/Gegarf/ValiDahDah/releases/latest)
 ![Plateforme](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-020202?style=flat-square)
 ![Architecture](https://img.shields.io/badge/Go%20%2B%20SQLite-autonome-020202?style=flat-square)
 ![Docker](https://img.shields.io/badge/Docker-Compose-020202?style=flat-square)
@@ -39,7 +39,7 @@ Serveur Linux x86-64 ou ARM64 avec un proxy inverse HTTPS. Le binaire autonome e
 | Installation native | Docker Compose |
 | --- | --- |
 | Service systemd et binaire autonome. | Conteneur exécuté sans privilèges root. |
-| Mise à jour depuis les paramètres du portail. | Mise à jour sur le serveur par reconstruction de l’image. |
+| Mise à jour depuis les paramètres du portail. | Mise à jour en récupérant la dernière image publiée. |
 | Données dans `/var/lib/validahdah-go`. | Données dans un volume persistant Docker. |
 
 ### Installation native (systemd)
@@ -48,23 +48,21 @@ Serveur Linux x86-64 ou ARM64 avec un proxy inverse HTTPS. Le binaire autonome e
 curl -fsSL https://github.com/Gegarf/ValiDahDah/releases/latest/download/validahdah-install.sh | bash
 ```
 
-### Installation Docker Compose
+### Installation Docker Compose (Dockhand)
 
-Prérequis supplémentaires — Docker Engine et Docker Compose v2.
+Copiez le contenu de [compose.yaml](compose.yaml) ([télécharger depuis la dernière release stable](https://github.com/Gegarf/ValiDahDah/releases/latest/download/compose.yaml)) dans une nouvelle stack Dockhand et déployez-la. L'image `ghcr.io/gegarf/validahdah:latest` est téléchargée automatiquement. Elle est disponible pour Linux amd64 et arm64.
 
-```bash
-git clone --branch v0.8.7 --depth 1 https://github.com/Gegarf/ValiDahDah.git
-cd ValiDahDah
-cp .env.example .env
-```
+Variables de la stack disponibles selon vos besoins.
 
-Renseignez `PUBLIC_URL=https://validation.example.com` et, si nécessaire, `PORT` dans `.env`. Laissez `ADMIN_PASSWORD` vide pour initialiser le compte depuis le navigateur.
+| Variable | Défaut | Usage |
+| --- | --- | --- |
+| `PORT` | `8088` | Port publié sur le serveur |
+| `PUBLIC_URL` | `http://localhost:<PORT>` | Adresse publique HTTPS du portail |
+| `BIND_ADDRESS` | `127.0.0.1` | Adresse d'écoute du port publié, par exemple `0.0.0.0` si le proxy n’a pas accès à la boucle locale du serveur |
+| `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v0.9.0` |
+| `ADMIN_PASSWORD` | Vide | Initialisation du mot de passe à la première visite |
 
-```bash
-docker compose up -d --build --wait
-```
-
-Le conteneur écoute sur le port 8088 en interne. Compose publie le port choisi sur `127.0.0.1` pour le proxy inverse du serveur. Les volumes `data` et `backups` conservent les données, réglages SMTP, clés de partage et copies techniques lors du remplacement du conteneur.
+Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Lors de la première publication, rendez le paquet `validahdah` public dans les paramètres GitHub Packages pour que Dockhand puisse le télécharger directement.
 
 ### Configurer le portail
 
@@ -72,7 +70,6 @@ Le conteneur écoute sur le port 8088 en interne. Compose publie le port choisi 
 | --- | --- |
 | Port local | `8088` |
 | Adresse du service | `http://127.0.0.1:8088` |
-| Conservation des copies techniques | 14 jours avec systemd, gestion manuelle avec Docker |
 
 1. Renseignez les paramètres de l’installation et l’URL publique HTTPS.
 2. Configurez le proxy inverse vers l’adresse locale du service.
@@ -82,7 +79,7 @@ Le conteneur écoute sur le port 8088 en interne. Compose publie le port choisi 
 > [!IMPORTANT]
 > Le proxy doit autoriser les téléversements d’au moins 51 Mio et masquer les chemins privés `/r/` dans ses journaux.
 
-Pour une première installation, utilisez un dossier de données neuf. La version 0.8.7 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
+Pour une première installation, utilisez un dossier de données neuf. La version 0.9.0 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
 
 ## Maintenance
 
@@ -119,37 +116,15 @@ sudo systemctl status validahdah-go
 
 ### Docker Compose
 
-Les mises à jour se font sur le serveur. Avant chaque remplacement de l’image, créez et vérifiez une copie technique depuis le conteneur en cours d’exécution.
+Redéployez la stack dans Dockhand en récupérant l'image la plus récente. Le volume de données est conservé. En ligne de commande, l'équivalent est le suivant.
 
 ```bash
-archive="backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
-docker compose exec -T validahdah validahdah backup "/var/backups/validahdah-go/$archive"
-docker compose exec -T validahdah validahdah verify-backup "/var/backups/validahdah-go/$archive"
+docker compose up -d --pull always
 ```
 
-Une fois la copie vérifiée, récupérez le tag de la prochaine version stable et reconstruisez l’image. Remplacez `vX.Y.Z` par le tag souhaité.
+### Publication des versions
 
-```bash
-git fetch --tags origin
-git checkout vX.Y.Z
-docker compose up -d --build --wait
-```
-
-#### Restauration et service
-
-Vérifiez les archives disponibles dans le volume `backups`, puis restaurez une copie choisie. Le script arrête le portail, vérifie la copie et conserve les données précédentes ainsi que les secrets.
-
-```bash
-docker compose exec -T validahdah ls /var/backups/validahdah-go
-bash deploy/docker-restore.sh backup-20261221T221900Z.tar.gz
-```
-
-Conservez vos copies techniques selon la durée souhaitée et exportez-les sur le serveur si nécessaire. Pour conserver les données lors de l’arrêt du service, utilisez `docker compose down` sans l’option `-v`.
-
-```bash
-docker compose ps
-docker compose logs -f validahdah
-```
+Créez manuellement le tag `vX.Y.Z` et publiez la release stable correspondante sur GitHub. Le workflow vérifie les versions, exécute les tests, joint les binaires et leurs sommes de contrôle, puis publie les images Docker avec le tag de version et `latest`.
 
 ---
 

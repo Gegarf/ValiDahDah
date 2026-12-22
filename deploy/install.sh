@@ -40,12 +40,6 @@ if [[ -s "$ETC/app.env" ]]; then
  configured_repo=$(config_value "$ETC/app.env" REPOSITORY)
  configured_arch=$(config_value "$ETC/app.env" ARCH)
  retention=$(config_value "$ETC/app.env" KEEP_BACKUP_DAYS)
- if [[ -z "$configured_repo" && -z "$configured_arch" && -z "$retention" && -s "$ETC/deploy.conf" ]]; then
-  # Consolidate settings from installations created before the unified file.
-  configured_repo=$(config_value "$ETC/deploy.conf" REPOSITORY)
-  configured_arch=$(config_value "$ETC/deploy.conf" ARCH)
-  retention=$(config_value "$ETC/deploy.conf" KEEP_BACKUP_DAYS)
- fi
  [[ "$configured_repo" == "$repo" && "$configured_arch" == "$arch" ]] || { echo "Le dépôt ou l'architecture configuré diffère. Vérifiez la configuration serveur."; exit 1; }
  old_port=$(config_value "$ETC/app.env" PORT); old_url=$(config_value "$ETC/app.env" PUBLIC_URL)
  valid_port "$old_port" || { echo "Le port configuré est invalide."; exit 1; }
@@ -54,7 +48,7 @@ if [[ -s "$ETC/app.env" ]]; then
  [[ ! -x "$BASE/current/validahdah" ]] || installed=1
  id validahdah-go >/dev/null 2>&1 || { echo "Compte système absent. Vérifiez l’installation existante."; exit 1; }
  echo "Installation existante détectée. Appuyez sur Entrée pour conserver une valeur."
-elif [[ -e "$ETC/app.env" || -e "$ETC/deploy.conf" ]]; then
+elif [[ -e "$ETC/app.env" ]]; then
  echo "Installation incomplète : app.env est absent ou vide. Vérifiez la configuration avant de continuer."; exit 1
 fi
 
@@ -168,7 +162,6 @@ if (( installed )); then
  fi
 fi
 rollback=0
-rm -f -- "$ETC/deploy.conf"
 flock -u 9
 if (( update )); then
  runuser -u validahdah-go -- touch "$DATA/update-request"

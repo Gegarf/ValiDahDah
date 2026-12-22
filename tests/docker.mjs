@@ -16,6 +16,8 @@ const env = {
   ...process.env,
   COMPOSE_PROJECT_NAME: `validahdah-docker-test-${process.pid}`,
   PORT: String(port),
+  BIND_ADDRESS: "127.0.0.1",
+  IMAGE_TAG: "ci-test",
   PUBLIC_URL: base,
   ADMIN_PASSWORD: "",
 };
@@ -29,7 +31,8 @@ function compose(...args) {
 }
 
 async function api(path, method = "GET", body, expected = 200) {
-  const headers = { Cookie: cookie, "X-CSRF-Token": csrf };
+  // Le conteneur est recréé durant le test : chaque requête ouvre sa connexion.
+  const headers = { Cookie: cookie, "X-CSRF-Token": csrf, Connection: "close" };
   if (body !== undefined && !(body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(body);
@@ -44,11 +47,22 @@ async function api(path, method = "GET", body, expected = 200) {
 }
 
 try {
-  compose("up", "-d", "--build", "--wait", "--wait-timeout", "120");
-  const health = await fetch(base + "/health");
+  execFileSync(
+    "docker",
+    ["build", "-t", "ghcr.io/gegarf/validahdah:ci-test", "."],
+    { stdio: "inherit" },
+  );
+  compose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120");
+  const health = await fetch(base + "/health", {
+    headers: { Connection: "close" },
+  });
   assert.equal(health.status, 200);
   assert.equal(health.headers.get("X-ValiDahDah-Version"), version);
-  const uid = execFileSync("docker", ["compose", "exec", "-T", "validahdah", "id", "-u"], { env, encoding: "utf8" });
+  const uid = execFileSync(
+    "docker",
+    ["compose", "exec", "-T", "validahdah", "id", "-u"],
+    { env, encoding: "utf8" },
+  );
   assert.equal(uid.trim(), "10001");
   assert.equal((await api("/setup")).required, true);
   await api("/setup", "POST", { password, confirm_password: password });
@@ -56,31 +70,46 @@ try {
   assert.equal((await api("/settings")).updates_enabled, false);
   await api("/update", "POST", {}, 400);
 
-  const project = await api("/projects", "POST", { name: "Projet Docker", email: "client@example.com" });
-  const phase = await api(`/projects/${project.id}/phases`, "POST", { name: "Esquisse" });
+  const project = await api("/projects", "POST", {
+    name: "Projet Docker",
+    email: "client@example.com",
+  });
+  const phase = await api(`/projects/${project.id}/phases`, "POST", {
+    name: "Esquisse",
+  });
   const form = new FormData();
   form.append("title", "Plan Docker");
-  form.append("file", new Blob([samplePDF()], { type: "application/pdf" }), "plan.pdf");
+  form.append(
+    "file",
+    new Blob([samplePDF()], { type: "application/pdf" }),
+    "plan.pdf",
+  );
   const doc = await api(`/phases/${phase.id}/documents`, "POST", form);
   assert.equal(doc.pages, 2);
 
-  const archive = "backup-docker-test.tar.gz";
-  const path = `/var/backups/validahdah-go/${archive}`;
-  compose("exec", "-T", "validahdah", "validahdah", "backup", path);
-  compose("exec", "-T", "validahdah", "validahdah", "verify-backup", path);
-  compose("up", "-d", "--force-recreate", "--wait", "--no-build");
+  compose(
+    "up",
+    "-d",
+    "--force-recreate",
+    "--pull",
+    "never",
+    "--wait",
+    "--wait-timeout",
+    "120",
+  );
   assert.equal((await api("/setup")).required, false);
   assert.equal((await api(`/projects/${project.id}`)).name, "Projet Docker");
-  const pdf = await fetch(`${base}/api/documents/${doc.id}/file`, { headers: { Cookie: cookie } });
+  const pdf = await fetch(`${base}/api/documents/${doc.id}/file`, {
+    headers: { Cookie: cookie, Connection: "close" },
+  });
   assert.equal(pdf.status, 200);
   assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), samplePDF());
 
-  await api(`/projects/${project.id}`, "PATCH", { name: "Projet modifié", email: "client@example.com" });
-  execFileSync("bash", ["deploy/docker-restore.sh", archive], { env, input: "RESTAURER\n", stdio: ["pipe", "inherit", "inherit"] });
-  assert.equal((await api(`/projects/${project.id}`)).name, "Projet Docker");
   const share = await api(`/projects/${project.id}/share-link`, "POST", {});
   assert.equal(share.link, project.link);
-  console.log("Docker : OK (démarrage, volume persistant, protections, copie technique et restauration)");
+  console.log(
+    "Docker : OK (démarrage, volume persistant, protections, conservation du lien de partage)",
+  );
 } finally {
   compose("down", "--volumes", "--remove-orphans");
 }
