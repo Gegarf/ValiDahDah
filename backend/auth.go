@@ -207,7 +207,7 @@ func (a *App) createClientLink(q Store, project int64) Row {
 	return Row{"link": a.cfg.PublicURL + "/r/" + token}
 }
 
-// Keep the signing key outside SQLite and technical copies, like SMTP secrets.
+// Keep the signing key outside SQLite and SQLite exports of individual projects, like SMTP secrets.
 func (a *App) shareSigningKey() []byte {
 	path := filepath.Join(a.cfg.DataDir, "share.key")
 	key, err := os.ReadFile(path)

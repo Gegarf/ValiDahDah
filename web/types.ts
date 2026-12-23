@@ -93,25 +93,12 @@ export interface Notification {
   attempts: number;
 }
 
-export interface UpdateStatus {
-  status?: string;
-  repo?: string;
-  current_version?: string;
-  remote_version?: string;
-  release_notes?: string;
-  checked_at?: string;
-  message?: string;
-}
 export interface Settings {
   version: string;
   portal_name: string;
   studio_name: string;
   public_url: string;
   smtp_configured: boolean;
-  updates_enabled: boolean;
-  update_pending: boolean;
-  check_pending: boolean;
-  update_status: UpdateStatus;
 }
 export interface Created {
   id: number;

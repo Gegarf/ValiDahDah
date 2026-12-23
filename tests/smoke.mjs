@@ -630,13 +630,9 @@ async function run() {
     undefined,
     403,
   );
-  await guest.call("/update/check", "POST", {}, 403);
-  await admin.call("/update/check", "POST", {});
-  let serverSettings = await admin.call("/settings");
-  assert.equal(serverSettings.check_pending, true);
-  await admin.call("/update", "POST", {});
-  serverSettings = await admin.call("/settings");
-  assert.equal(serverSettings.update_pending, true);
+  await guest.call("/settings/version", "GET", undefined, 403);
+  await guest.call("/settings/export", "GET", undefined, 403);
+  await guest.call("/settings/import", "POST", {}, 403);
   let second = new FormData();
   second.append("title", "Plans à réviser");
   second.append(
@@ -826,7 +822,7 @@ async function run() {
     }),
   );
   console.log(
-    "Tests API : OK (authentification, isolation, phases, PDF 2 pages, verrouillage, commentaires, confirmation unique et verrouillage, notes, masquage client, révocation et régénération des liens, notifications, suppression, mise à jour)",
+    "Tests API : OK (authentification, isolation, phases, PDF 2 pages, verrouillage, commentaires, confirmation unique et verrouillage, notes, masquage client, révocation et régénération des liens, notifications, suppression, accès aux paramètres)",
   );
 }
 if (process.argv[1]?.endsWith("smoke.mjs")) await run();

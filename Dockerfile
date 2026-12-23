@@ -30,8 +30,7 @@ WORKDIR /opt/vali
 ENV HOST=0.0.0.0 \
     PORT=8088 \
     PUBLIC_URL="" \
-    DATA_DIR=/var/lib/vali-go/data \
-    UPDATE_ENABLED=0
+    DATA_DIR=/var/lib/vali-go/data
 USER 10001:10001
 EXPOSE 8088
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \

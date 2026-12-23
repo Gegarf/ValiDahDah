@@ -3,7 +3,6 @@ import {
   $,
   api,
   btn,
-  date,
   dialog,
   endSession,
   es,
@@ -22,77 +21,84 @@ import {
 } from "./core";
 import { closePDF } from "./viewer";
 
-function updatePanel(s: Settings) {
-  const u = s.update_status || {},
-    busy =
-      s.update_pending ||
-      s.check_pending ||
-      ["checking", "running", "deploying"].includes(u.status || "");
-  const labels: Record<string, string> = {
-    idle: "En attente de vérification",
-    checking: "Vérification en cours",
-    available: "Mise à jour disponible",
-    waiting: "En attente de publication GitHub",
-    running: "Téléchargement de la version",
-    deploying: "Redémarrage et vérification",
-    success: "Mise à jour installée",
-    "up-to-date": "Version à jour",
-    failed: "Échec de la mise à jour",
-    refused: "Mise à jour refusée",
-  };
+function aboutPanel(s: Settings) {
   return (
-    '<div class="row">' +
-    icon("refresh") +
-    '<h2>Mises à jour</h2></div><div class="rule"></div><p>Version : <strong>' +
+    '<section class="details settings-about"><div class="row"><div class="brand-mark">V</div><div><h2>À propos de Vali</h2><small>Portail de relecture PDF</small></div></div>' +
+    '<div class="version-summary"><div><small>Version installée</small><strong>v' +
     es(s.version) +
-    "</strong></p><p>Adresse : " +
-    es(s.public_url) +
-    "</p>" +
-    (s.updates_enabled
-      ? '<p style="overflow-wrap:anywhere">Dépôt : ' +
-        es(u.repo || "Dépôt GitHub configuré") +
-        "</p><p>Version installée : <strong>" +
-        es(u.current_version || "v" + s.version) +
-        "</strong></p><p>Dernière version stable : <strong>" +
-        es(u.remote_version || "Non renseignée") +
-        "</strong></p>" +
-        "<p><strong>" +
-        es(
-          s.update_pending
-            ? "Installation demandée"
-            : s.check_pending
-              ? "Vérification demandée"
-              : labels[u.status || ""] || "En attente",
-        ) +
-        "</strong></p>" +
-        (u.checked_at
-          ? "<small>Dernière vérification : " + date(u.checked_at) + "</small>"
-          : "") +
-        (u.message
-          ? '<p class="muted" style="margin-top:8px">' + es(u.message) + "</p>"
-          : "") +
-        (u.release_notes
-          ? '<details style="margin-top:8px"><summary>Notes de version</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto">' +
-            es(u.release_notes) +
-            "</p></details>"
-          : "") +
-        '<div class="rule"></div><div class="settings-actions">' +
-        btn(
-          "check-update",
-          "Rechercher une mise à jour",
-          "refresh",
+    '</strong></div><span class="pill" id="versionStatus" aria-live="polite">Vérification…</span></div>' +
+    '<div id="versionDetail" class="muted"></div><div class="settings-actions">' +
+    btn("check-version", "Vérifier la version", "refresh") +
+    '<a class="btn" href="https://github.com/Gegarf/Vali/releases/latest" target="_blank" rel="noopener noreferrer">Versions GitHub</a></div>' +
+    "<small>Les mises à jour sont gérées depuis Docker.</small></section>"
+  );
+}
+
+async function checkVersion() {
+  const panel = document.querySelector<HTMLElement>("#versionStatus");
+  const detail = document.querySelector<HTMLElement>("#versionDetail");
+  if (!panel || !detail) return;
+  const button = document.querySelector<HTMLButtonElement>(
+    '[data-action="check-version"]',
+  );
+  if (button) button.disabled = true;
+  panel.className = "pill";
+  panel.textContent = "Vérification…";
+  detail.textContent = "";
+  try {
+    const result = await api<{ latest: string; available: boolean }>(
+      "/settings/version",
+    );
+    panel.className = "pill " + (result.available ? "changes" : "approved");
+    panel.textContent = result.available ? "Mise à jour disponible" : "À jour";
+    detail.textContent = "Dernière version stable · v" + result.latest;
+  } catch {
+    panel.textContent = "Vérification indisponible";
+    detail.textContent = "Réessayez pour consulter la dernière version stable.";
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function importDataModal() {
+  modal(
+    "Importer les données",
+    form(
+      '<div class="warning">L’import remplace définitivement les projets, PDF, commentaires, comptes et réglages actuels. Vous devrez vous reconnecter avec le mot de passe de l’archive.</div>' +
+        '<label>Archive Vali<input type="file" name="archive" accept=".gz,.tar.gz,application/gzip" required></label>' +
+        field(
+          "confirmation",
+          "Saisissez IMPORTER pour confirmer",
           "",
-          busy ? "disabled" : "",
-        ) +
-        btn(
-          "update",
-          "Installer la dernière version",
-          "download",
-          "primary",
-          busy || u.status !== "available" ? "disabled" : "",
-        ) +
-        '</div><small style="display:block;margin-top:8px">Vérification sur demande. Installation sur confirmation, avec sauvegarde préalable.</small>'
-      : '<div class="rule"></div><div class="info">Les mises à jour sont gérées sur le serveur. Consultez le guide d’installation.</div>')
+          'required pattern="IMPORTER"',
+        ),
+      "Importer et remplacer les données",
+    ),
+    async (data) => {
+      const file = data.get("archive");
+      if (
+        !(file instanceof File) ||
+        !file.size ||
+        data.get("confirmation") !== "IMPORTER"
+      )
+        throw Error("Sélectionnez une archive et confirmez l’import.");
+      const response = await fetch("/api/settings/import", {
+        method: "POST",
+        headers: {
+          "X-CSRF-Token": state.auth?.csrf || "",
+          "X-Vali-Confirmation": "IMPORTER",
+          "Content-Type": "application/gzip",
+        },
+        body: file,
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw Error(result.error || "Échec de l’import.");
+      }
+      dialog.close();
+      endSession();
+      toast("Données importées. Reconnectez-vous.");
+    },
   );
 }
 
@@ -236,7 +242,7 @@ async function settings() {
   setStudioName(s.studio_name);
   document.title = portalName + " — " + studioName;
   shell(
-    '<div class="page-head"><div><h1>Paramètres du serveur</h1><p>Configuration de votre portail ' +
+    '<div class="page-head"><div><h1>Paramètres</h1><p>Configuration de votre portail ' +
       es(portalName) +
       ".</p></div>" +
       '</div><div class="settings-block"><section class="details"><div class="row">' +
@@ -262,12 +268,20 @@ async function settings() {
       btn("smtp-settings", "Configurer SMTP", "mail") +
       (s.smtp_configured ? btn("smtp-test", "Tester SMTP", "check") : "") +
       btn("email-templates", "Modèles d’e-mails", "edit") +
-      '</div></section><section class="details" id="updatePanel">' +
-      updatePanel(s) +
-      "</section></div>",
+      '</div></section><section class="details"><div class="row">' +
+      icon("download") +
+      '<h2>Données du portail</h2></div><div class="rule"></div><p>Transférez l’ensemble des projets, PDF, commentaires et réglages dans une archive.</p>' +
+      '<div class="settings-actions"><a class="btn primary" href="/api/settings/export">' +
+      icon("download") +
+      "Exporter les données</a>" +
+      btn("import-data", "Importer une archive", "upload") +
+      "</div><small>L’archive contient des informations confidentielles, dont les secrets SMTP et les clés de partage.</small></section>" +
+      aboutPanel(s) +
+      "</div>",
     "<strong>Paramètres</strong>",
     "settings",
   );
+  void checkVersion();
 }
 
 async function smtpModal() {
@@ -380,28 +394,13 @@ function changeIdentity() {
   );
 }
 
-async function refreshUpdatePanel() {
-  if (state.view !== "settings") return;
-  try {
-    const s = await api<Settings>("/settings");
-    const panel = $("#updatePanel");
-    if (state.view === "settings" && panel) {
-      const html = updatePanel(s);
-      if (panel.innerHTML !== html) panel.innerHTML = html;
-    }
-  } catch (e) {
-    if ((e as { status?: number }).status === 401) {
-      endSession();
-    }
-  }
-}
-
 export {
   changeAdminPassword,
   changeIdentity,
   emailTemplatesModal,
   notifyModal,
-  refreshUpdatePanel,
+  checkVersion,
+  importDataModal,
   settings,
   smtpModal,
   smtpTestModal,

@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 )
@@ -33,26 +30,6 @@ func studioName(q Store) string {
 	return defaultStudioName
 }
 
-func exists(path string) bool { _, err := os.Stat(path); return err == nil }
-func marker(path string) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if errors.Is(err, os.ErrExist) {
-		return
-	}
-	must(err)
-	must(f.Close())
-}
-func (a *App) controlStatus(path string) Row {
-	result := Row{"status": "idle"}
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) < 128*1024 {
-		v := Row{}
-		if json.Unmarshal(data, &v) == nil && v != nil {
-			result = v
-		}
-	}
-	return result
-}
 func (a *App) registerSettings(m *http.ServeMux) {
 	a.route(m, "POST /api/admin/password", a.changeAdminPassword)
 	a.route(m, "GET /api/settings/smtp", a.getSMTP)
@@ -181,23 +158,9 @@ func (a *App) registerSettings(m *http.ServeMux) {
 	})
 	a.route(m, "GET /api/settings", func(w http.ResponseWriter, r *http.Request) any {
 		a.admin(r, false)
-		return Row{"version": version, "portal_name": portalName(a.db), "studio_name": studioName(a.db), "public_url": a.cfg.requestURL(r), "smtp_configured": a.cfg.smtpSettings().Host != "", "updates_enabled": a.cfg.Updates, "update_pending": exists(filepath.Join(a.cfg.DataDir, "update-request")), "check_pending": exists(filepath.Join(a.cfg.DataDir, "update-check-request")), "update_status": a.controlStatus(a.cfg.StatusPath)}
+		return Row{"version": version, "portal_name": portalName(a.db), "studio_name": studioName(a.db), "public_url": a.cfg.requestURL(r), "smtp_configured": a.cfg.smtpSettings().Host != ""}
 	})
-	a.route(m, "POST /api/update/check", func(w http.ResponseWriter, r *http.Request) any {
-		a.admin(r, true)
-		if !a.cfg.Updates {
-			bad("Mises à jour non configurées sur ce serveur.")
-		}
-		marker(filepath.Join(a.cfg.DataDir, "update-check-request"))
-		return ok()
-	})
-	a.route(m, "POST /api/update", func(w http.ResponseWriter, r *http.Request) any {
-		s := a.admin(r, true)
-		if !a.cfg.Updates {
-			bad("Mises à jour non configurées sur ce serveur.")
-		}
-		marker(filepath.Join(a.cfg.DataDir, "update-request"))
-		audit(a.db, nil, s.Name, "Mise à jour demandée", "Le superviseur externe contrôle les publications GitHub.")
-		return ok()
-	})
+	m.HandleFunc("GET /api/settings/version", a.checkVersion)
+	m.HandleFunc("GET /api/settings/export", a.exportData)
+	m.HandleFunc("POST /api/settings/import", a.importData)
 }

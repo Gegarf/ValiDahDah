@@ -13,7 +13,7 @@ import (
 )
 
 // Coordinate physical file removal with snapshots and exports, including the
-// separate backup process. Keep this lock outside the application mutex.
+// data export. Keep this lock outside the application mutex.
 func lockDataFiles(dataDir string, exclusive bool) func() {
 	f, err := os.OpenFile(filepath.Join(dataDir, ".files.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	must(err)
@@ -137,6 +137,8 @@ func (a *App) fileDeletionWorker(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		func() {
+			a.dataGate.RLock()
+			defer a.dataGate.RUnlock()
 			defer func() {
 				if recover() != nil {
 					log.Print("Contrôle des suppressions de PDF en attente indisponible")
@@ -147,6 +149,9 @@ func (a *App) fileDeletionWorker(ctx context.Context) {
 			defer a.mu.Unlock()
 			a.removeDeletedFiles()
 			a.removeOrphanedPDFs()
+			if a.dataRoot != "" {
+				cleanupData(a.dataRoot, a.cfg.DataDir)
+			}
 		}()
 		select {
 		case <-ctx.Done():

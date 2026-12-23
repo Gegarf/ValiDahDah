@@ -28,6 +28,8 @@ func (a *App) mailWorker(ctx context.Context) {
 	}
 }
 func (a *App) mailTick() {
+	a.dataGate.RLock()
+	defer a.dataGate.RUnlock()
 	defer func() {
 		if e := recover(); e != nil {
 			log.Printf("Erreur file SMTP: %v", e)

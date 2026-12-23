@@ -7,7 +7,7 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
-      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8088}:8088"
+      - "127.0.0.1:8088:8088"
     volumes:
       - data:/var/lib/vali-go
     read_only: true

@@ -1,5 +1,11 @@
 # Historique
 
+## 0.9.3 — Déploiement Docker et gestion des données
+
+- Déploiement exclusivement via Docker Compose, port local 127.0.0.1:8088.
+- Paramètres réorganisés, section À propos et vérification des versions stables.
+- Export et import complets des données du portail.
+
 ## 0.9.2 — Organisation du projet et mise à jour PDF.js
 
 - Regroupement du backend Go dans `backend/` et gestion de PDF.js par npm, avec intégration de ses ressources à la compilation.

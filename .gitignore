@@ -22,7 +22,6 @@ bin/
 
 # Données clients, SQLite et sauvegardes
 data/
-backups/
 pdf/
 *.[pP][dD][fF]
 *.sqlite*

@@ -57,7 +57,8 @@ import {
   changeIdentity,
   emailTemplatesModal,
   notifyModal,
-  refreshUpdatePanel,
+  checkVersion,
+  importDataModal,
   settings,
   smtpModal,
   smtpTestModal,
@@ -266,21 +267,11 @@ async function action(el: HTMLElement & { disabled?: boolean }) {
     case "identity":
       changeIdentity();
       break;
-    case "check-update":
-      await api("/update/check", "POST", {});
-      toast("Vérification demandée.");
-      await refreshUpdatePanel();
+    case "check-version":
+      await checkVersion();
       break;
-    case "update":
-      if (
-        confirm(
-          "Installer la dernière version depuis GitHub ? Les données sont sauvegardées. Le service pourra être brièvement indisponible.",
-        )
-      ) {
-        await api("/update", "POST", {});
-        toast("Mise à jour demandée.");
-        await refreshUpdatePanel();
-      }
+    case "import-data":
+      importDataModal();
       break;
     case "prev-page":
       await goPage(state.page - 1);
@@ -430,7 +421,6 @@ setInterval(async () => {
   try {
     await refreshReviewAlerts();
     if (session !== state.auth) return;
-    if (state.view === "settings") await refreshUpdatePanel();
     else if (
       state.view === "viewer" &&
       !state.draft &&

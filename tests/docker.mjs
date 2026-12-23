@@ -1,22 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { once } from "node:events";
-import { createServer } from "node:net";
 import { readFile } from "node:fs/promises";
 import { samplePDF } from "./smoke.mjs";
 
-const probe = createServer();
-probe.listen(0, "127.0.0.1");
-await once(probe, "listening");
-const port = probe.address().port;
-await new Promise((resolve) => probe.close(resolve));
-
-const base = `http://127.0.0.1:${port}`;
+const base = "http://127.0.0.1:8088";
 const env = {
   ...process.env,
   COMPOSE_PROJECT_NAME: `vali-docker-test-${process.pid}`,
-  PORT: String(port),
-  BIND_ADDRESS: "",
   IMAGE_TAG: "ci-test",
   PUBLIC_URL: "",
   ADMIN_PASSWORD: "",
@@ -53,15 +43,13 @@ try {
       encoding: "utf8",
     }),
   ).services.vali;
-  assert.equal(config.ports[0].host_ip, "0.0.0.0");
+  assert.equal(config.ports[0].host_ip, "127.0.0.1");
   assert.equal(config.logging.driver, "json-file");
   assert.equal(config.logging.options["max-size"], "10m");
   assert.equal(config.logging.options["max-file"], "3");
-  execFileSync(
-    "docker",
-    ["build", "-t", "ghcr.io/gegarf/vali:ci-test", "."],
-    { stdio: "inherit" },
-  );
+  execFileSync("docker", ["build", "-t", "ghcr.io/gegarf/vali:ci-test", "."], {
+    stdio: "inherit",
+  });
   compose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120");
   const health = await fetch(base + "/health", {
     headers: { Connection: "close" },
@@ -78,9 +66,8 @@ try {
   await api("/setup", "POST", { password, confirm_password: password });
   await api("/login", "POST", { password });
   const settings = await api("/settings");
-  assert.equal(settings.updates_enabled, false);
+  assert.equal(settings.version, version);
   assert.equal(settings.public_url, base);
-  await api("/update", "POST", {}, 400);
 
   const project = await api("/projects", "POST", {
     name: "Projet Docker",

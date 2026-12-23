@@ -15,7 +15,7 @@ func TestPasswordAndHash(t *testing.T) {
 		t.Fatal("vérification incorrecte")
 	}
 }
-func TestCompleteBackup(t *testing.T) {
+func TestCompleteDataArchive(t *testing.T) {
 	data := t.TempDir()
 	db := initDB(Config{DataDir: data, AdminPassword: "Mot-de-passe-Test-2026"})
 	defer db.Close()
@@ -32,19 +32,23 @@ func TestCompleteBackup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(data, "pdf", "upload.part"), []byte("partial"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	output := filepath.Join(t.TempDir(), "backup.tar.gz")
-	if err := createBackup(data, output); err != nil {
+	key := make([]byte, 32)
+	must(os.WriteFile(filepath.Join(data, "share.key"), key, 0600))
+	smtp := []byte(`{"Host":"smtp.example.test","Password":"private"}`)
+	must(os.WriteFile(filepath.Join(data, "smtp.json"), smtp, 0600))
+	output := filepath.Join(t.TempDir(), "data.tar.gz")
+	if err := createDataArchive(data, output); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyBackup(output); err != nil {
+	if err := verifyDataArchive(output); err != nil {
 		t.Fatal(err)
 	}
 	staging := t.TempDir()
-	if err := restoreBackup(output, staging); err != nil {
+	if err := extractDataArchive(output, staging); err != nil {
 		t.Fatal(err)
 	}
 	staged, err := os.ReadFile(filepath.Join(staging, "pdf", storage))
-	if err != nil || string(staged) != string(original) || restoreBackup(output, staging) == nil {
+	if err != nil || string(staged) != string(original) || extractDataArchive(output, staging) == nil {
 		t.Fatal("restauration ou refus d’écrasement incorrect")
 	}
 	for _, orphan := range []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pdf.part"} {
@@ -90,7 +94,7 @@ func TestCompleteBackup(t *testing.T) {
 		}
 		entries[h.Name] = b
 	}
-	if len(entries) != 2 || string(entries["pdf/"+storage]) != string(original) {
+	if len(entries) != 4 || string(entries["pdf/"+storage]) != string(original) || string(entries["share.key"]) != string(key) || string(entries["smtp.json"]) != string(smtp) {
 		t.Fatalf("contenu de la sauvegarde invalide")
 	}
 	recovered := filepath.Join(t.TempDir(), databaseName)
@@ -105,7 +109,7 @@ func TestCompleteBackup(t *testing.T) {
 	if _, err = restored.Exec("UPDATE comments SET page=2"); err == nil {
 		t.Fatal("le repère d'une remarque doit rester lié à sa page")
 	}
-	if createBackup(data, output) == nil {
+	if createDataArchive(data, output) == nil {
 		t.Fatal("écrasement d’une sauvegarde existante")
 	}
 	// Even a same-sized alteration must be detected during the restore check.
@@ -114,10 +118,10 @@ func TestCompleteBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	altered := filepath.Join(t.TempDir(), "altered.tar.gz")
-	if err = createBackup(data, altered); err != nil {
+	if err = createDataArchive(data, altered); err != nil {
 		t.Fatal(err)
 	}
-	if verifyBackup(altered) == nil {
+	if verifyDataArchive(altered) == nil {
 		t.Fatal("altération du PDF non détectée")
 	}
 }
@@ -149,4 +153,14 @@ func TestInitialPasswordAndPersistence(t *testing.T) {
 	if !verifyPassword("Mot-de-passe-Initial-Perso-2026", override) {
 		t.Fatal("surcharge ADMIN_PASSWORD incorrecte")
 	}
+}
+
+// Test a restoration in an isolated directory; never replace live data.
+func verifyDataArchive(path string) (err error) {
+	temp, err := os.MkdirTemp(filepath.Dir(path), ".restore-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	return extractDataArchive(path, temp)
 }

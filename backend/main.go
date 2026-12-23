@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,8 +21,8 @@ import (
 	"time"
 )
 
-// Version is set by the release build (go build -ldflags '-X main.version=0.9.2').
-var version = "0.9.2"
+// Version is set by the release build (go build -ldflags '-X main.version=0.9.3').
+var version = "0.9.3"
 
 //go:embed all:dist/web
 var webFiles embed.FS
@@ -32,6 +31,8 @@ type App struct {
 	cfg        Config
 	db         *sql.DB
 	mu         sync.Mutex
+	dataGate   sync.RWMutex
+	dataRoot   string
 	uploadSlot chan struct{}
 }
 type jsonHandler func(http.ResponseWriter, *http.Request) any
@@ -153,7 +154,16 @@ func (a *App) handler() http.Handler {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		assets.ServeHTTP(w, r)
 	})
-	return recoverHTTP(m)
+	return recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/settings/import" || r.URL.Path == "/api/settings/export" {
+			a.dataGate.Lock()
+			defer a.dataGate.Unlock()
+		} else {
+			a.dataGate.RLock()
+			defer a.dataGate.RUnlock()
+		}
+		m.ServeHTTP(w, r)
+	}))
 }
 func main() {
 	defer func() {
@@ -168,63 +178,15 @@ func main() {
 		return
 	}
 	c := readConfig()
-	if len(os.Args) > 1 && os.Args[1] == "backup" {
-		if len(os.Args) != 3 {
-			panic("Usage: vali backup /chemin/backup.tar.gz")
-		}
-		must(createBackup(c.DataDir, os.Args[2]))
-		return
-	}
-	if len(os.Args) == 3 && os.Args[1] == "verify-backup" {
-		must(verifyBackup(os.Args[2]))
-		fmt.Println("Restauration de contrôle réussie : SQLite et PDF vérifiés.")
-		return
-	}
-	if len(os.Args) == 4 && os.Args[1] == "restore-backup" {
-		must(restoreBackup(os.Args[2], os.Args[3]))
-		fmt.Println("Restauration vérifiée dans le dossier de préparation.")
-		return
-	}
-	if len(os.Args) == 3 && os.Args[1] == "test-smtp" {
-		smtp := c.smtpSettings()
-		if smtp.Host == "" {
-			panic("SMTP non configuré")
-		}
-		name := defaultPortalName
-		if exists(filepath.Join(c.DataDir, databaseName)) {
-			db := openExistingDB(c.DataDir)
-			name = portalName(db)
-			db.Close()
-		}
-		if err := sendSMTP(smtp, os.Args[2], name+" — Test SMTP", "Message de test du portail "+name+".\r\n"); err != nil {
-			panic("Échec SMTP : vérifiez les paramètres du serveur et les certificats.")
-		}
-		fmt.Println("Message de test accepté par le serveur SMTP.")
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "reset-admin" {
-		// Read a new password from stdin, not an argv or a configuration file.
-		input, err := io.ReadAll(io.LimitReader(os.Stdin, 1024))
-		must(err)
-		password := strings.TrimSuffix(strings.TrimSuffix(string(input), "\n"), "\r")
-		value := hashPassword(password)
-		db := openExistingDB(c.DataDir)
-		defer db.Close()
-		transact(db, func(q Store) any {
-			one(q, "SELECT value FROM settings WHERE key='admin_hash'")
-			setAdminPasswordHash(q, value)
-			audit(q, nil, "Administration serveur", "Mot de passe administrateur réinitialisé", "Opération hors ligne")
-			return nil
-		})
-		fmt.Println("Mot de passe administrateur réinitialisé.")
-		return
-	}
 	if len(os.Args) > 1 {
 		panic("Commande inconnue.")
 	}
+	root := c.DataDir
+	c.DataDir = activeDataDir(root)
 	db := initDB(c)
-	defer db.Close()
-	a := &App{cfg: c, db: db, uploadSlot: make(chan struct{}, 1)}
+	a := &App{cfg: c, db: db, dataRoot: root, uploadSlot: make(chan struct{}, 1)}
+	defer func() { a.db.Close() }()
+	cleanupData(root, c.DataDir)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	go a.mailWorker(ctx)

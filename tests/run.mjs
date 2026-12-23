@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, mkdir, readFile, stat, readdir } from "node:fs/promises";
+import { mkdtemp, rm, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
@@ -21,15 +21,11 @@ const env = {
   DATA_DIR: join(work, "data"),
   ADMIN_PASSWORD: "Admin-Test-2026!",
   SECURE_COOKIE: "0",
-  UPDATE_ENABLED: "1",
-  UPDATE_STATUS_PATH: join(work, "status.json"),
-  BACKUP_DIR: join(work, "backups"),
   TEST_URL: base,
   TEST_FIXTURE: join(work, "fixture.json"),
   TEST_ARTIFACTS: process.env.TEST_ARTIFACTS || work,
 };
 const binary = resolve("bin/vali");
-await mkdir(env.BACKUP_DIR);
 const server = spawn(binary, [], {
   env: { ...env, ADMIN_PASSWORD: "" },
   stdio: "inherit",
@@ -156,7 +152,7 @@ try {
   });
   assert.equal(login.status, 200);
   const cookie = login.headers.get("set-cookie").split(";")[0];
-  const rejected = await fetch(base + "/api/update", {
+  const rejected = await fetch(base + "/api/settings/import", {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookie },
     body: "{}",
@@ -221,20 +217,6 @@ try {
   assert.match(range.headers.get("content-range"), /^bytes 0-7\//);
   assert.equal((await range.arrayBuffer()).byteLength, 8);
   console.log("PDF HTTP Range : OK");
-  // Exercise an actual live complete backup and its authenticated download.
-  const backupPath = join(env.BACKUP_DIR, "backup-20261220T000000Z.tar.gz");
-  const backup = spawn(binary, ["backup", backupPath], {
-    env,
-    stdio: "inherit",
-  });
-  assert.equal((await once(backup, "exit"))[0], 0);
-  const verify = spawn(binary, ["verify-backup", backupPath], {
-    env,
-    stdio: "inherit",
-  });
-  assert.equal((await once(verify, "exit"))[0], 0);
-  assert.ok((await stat(backupPath)).size > 500);
-  console.log("Copie technique : OK");
   // Verify old-password check, CSRF, all admin sessions revoked, client unaffected.
   async function signIn(password) {
     const res = await fetch(base + "/api/login", {
@@ -328,6 +310,37 @@ try {
   console.log(
     "Modification du mot de passe administrateur : OK (ancien mot de passe, confirmation, révocation, accès client préservé)",
   );
+  const session = await signIn(env.ADMIN_PASSWORD);
+  const headers = {
+    Cookie: session.cookie,
+    "X-CSRF-Token": session.csrf,
+    "X-Vali-Confirmation": "IMPORTER",
+  };
+  const exported = await fetch(base + "/api/settings/export", { headers });
+  assert.equal(exported.status, 200);
+  const archive = await exported.arrayBuffer();
+  assert.ok(archive.byteLength > 500);
+  const invalid = await fetch(base + "/api/settings/import", {
+    method: "POST",
+    headers,
+    body: "invalid",
+  });
+  assert.equal(invalid.status, 400);
+  const imported = await fetch(base + "/api/settings/import", {
+    method: "POST",
+    headers,
+    body: archive,
+  });
+  assert.equal(imported.status, 200, await imported.text());
+  assert.equal((await fetch(base + "/api/session", { headers })).status, 401);
+  const restored = await signIn(env.ADMIN_PASSWORD);
+  assert.equal(restored.status, 200);
+  const restoredPDF = await fetch(
+    base + "/api/documents/" + fixture.d.id + "/file",
+    { headers: { Cookie: restored.cookie } },
+  );
+  assert.equal(restoredPDF.status, 200);
+  console.log("Export et import complets : OK");
   if (process.argv.includes("--browser")) await run("tests/browser.mjs");
 } finally {
   if (server.exitCode === null) {

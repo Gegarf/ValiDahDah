@@ -19,6 +19,9 @@ try {
   a.on("console", (m) => {
     if (m.type() === "error") console.error("UI console:", m.text());
   });
+  await a.route("**/api/settings/version", (route) =>
+    route.fulfill({ json: { latest: "0.9.4", available: true } }),
+  );
   await a.goto(BASE);
   await a.locator("input[name=password]").fill(adminPassword);
   await a.getByRole("button", { name: "Accéder" }).click();
@@ -556,14 +559,13 @@ try {
     .click();
   await a.getByRole("heading", { name: "Vos projets" }).waitFor();
   await a.locator(".nav-btn[data-action=settings]").click();
-  await a.getByRole("heading", { name: "Mises à jour", exact: true }).waitFor();
-  await a.getByText("Installation demandée", { exact: true }).waitFor();
-  if (
-    !(await a
-      .getByRole("button", { name: "Installer la dernière version" })
-      .isDisabled())
-  )
-    throw Error("Mise à jour déjà demandée devrait rester désactivée");
+  await a
+    .getByRole("heading", { name: "À propos de Vali", exact: true })
+    .waitFor();
+  await a.getByText("Mise à jour disponible", { exact: true }).waitFor();
+  await a
+    .getByText("Dernière version stable · v0.9.4", { exact: true })
+    .waitFor();
   await a.getByRole("button", { name: "Modèles d’e-mails" }).click();
   await a
     .locator("dialog input[name=reminder_subject]")
@@ -597,6 +599,9 @@ try {
   await a
     .getByRole("heading", { name: "Compte administrateur", exact: true })
     .waitFor();
+  await a.getByRole("heading", { name: "À propos de Vali" }).waitFor();
+  await a.getByRole("heading", { name: "Données du portail" }).waitFor();
+  await a.getByRole("link", { name: "Exporter les données" }).waitFor();
   await a.screenshot({
     path: (process.env.TEST_ARTIFACTS || "/tmp") + "/validah-go-settings.png",
   });
@@ -618,6 +623,7 @@ try {
   };
   await assertMobileWidth();
   for (const name of [
+    "Importer une archive",
     "Configurer SMTP",
     "Modèles d’e-mails",
     "Modifier le mot de passe administrateur",
