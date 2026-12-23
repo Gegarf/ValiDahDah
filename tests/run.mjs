@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-const work = await mkdtemp(join(tmpdir(), "validahdah-test-"));
+const work = await mkdtemp(join(tmpdir(), "vali-test-"));
 const probe = createServer();
 probe.listen(0, "127.0.0.1");
 await once(probe, "listening");
@@ -28,7 +28,7 @@ const env = {
   TEST_FIXTURE: join(work, "fixture.json"),
   TEST_ARTIFACTS: process.env.TEST_ARTIFACTS || work,
 };
-const binary = resolve("bin/validahdah");
+const binary = resolve("bin/vali");
 await mkdir(env.BACKUP_DIR);
 const server = spawn(binary, [], {
   env: { ...env, ADMIN_PASSWORD: "" },
@@ -115,7 +115,7 @@ try {
     assert.equal(code, 0, file);
   };
   await run("tests/smoke.mjs");
-  const db = new DatabaseSync(join(work, "data", "validahdah-go.sqlite3"));
+  const db = new DatabaseSync(join(work, "data", "vali-go.sqlite3"));
   try {
     assert.throws(
       () => db.exec("UPDATE comments SET page=3"),
@@ -191,7 +191,7 @@ try {
   ).then((r) => r.json());
   assert.equal(before.kind, "document");
   // Simulate a completed SMTP delivery in the isolated test database.
-  const sentDB = new DatabaseSync(join(work, "data", "validahdah-go.sqlite3"));
+  const sentDB = new DatabaseSync(join(work, "data", "vali-go.sqlite3"));
   try {
     sentDB
       .prepare(
@@ -310,7 +310,7 @@ try {
   assert.equal((await signIn(env.ADMIN_PASSWORD)).status, 401);
   const updated = await signIn(changed);
   assert.equal(updated.status, 200);
-  const auditDb = new DatabaseSync(join(work, "data", "validahdah-go.sqlite3"));
+  const auditDb = new DatabaseSync(join(work, "data", "vali-go.sqlite3"));
   try {
     const audit = auditDb
       .prepare(

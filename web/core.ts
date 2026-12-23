@@ -25,7 +25,7 @@ function $(s: string): HTMLElement {
 const app = $("#app"),
   dialog = $("#dialog");
 
-const defaultPortalName = "ValiDahDah";
+const defaultPortalName = "Vali";
 
 let portalName =
   document.querySelector<HTMLMetaElement>('meta[name="portal-name"]')

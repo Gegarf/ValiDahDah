@@ -24,7 +24,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const databaseName = "validahdah-go.sqlite3"
+const databaseName = "vali-go.sqlite3"
 const schemaVersion = 11
 
 type Row map[string]any

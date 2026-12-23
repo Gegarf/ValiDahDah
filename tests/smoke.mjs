@@ -290,7 +290,7 @@ async function run() {
   );
   otherP.link = otherAccess.link;
   await other.redeem(otherP.link);
-  assert.equal((await admin.call("/settings")).portal_name, "ValiDahDah");
+  assert.equal((await admin.call("/settings")).portal_name, "Vali");
   await guest.call(
     "/settings/identity",
     "PATCH",
@@ -307,7 +307,7 @@ async function run() {
     },
     400,
   );
-  assert.equal((await admin.call("/settings")).portal_name, "ValiDahDah");
+  assert.equal((await admin.call("/settings")).portal_name, "Vali");
   assert.equal((await admin.call("/settings")).studio_name, "DahDah Studio");
   const logo = await fs.readFile("web/public/assets/dahdahstudio_logo.png");
   await admin.call("/settings/identity", "PATCH", {
@@ -329,7 +329,7 @@ async function run() {
     /Organisation test/,
   );
   await admin.call("/settings/identity", "PATCH", {
-    portal_name: "ValiDahDah",
+    portal_name: "Vali",
     studio_name: "DahDah Studio",
     logo: "",
   });
@@ -477,7 +477,7 @@ async function run() {
   assert.equal((await impostor.call("/documents/" + d.id)).comments[1].mine, 0);
   assert.notEqual(updated.version, afterApproval.version);
   await admin.call("/settings/identity", "PATCH", {
-    portal_name: "ValiDahDah",
+    portal_name: "Vali",
     studio_name: "DahDah Studio",
   });
   await admin.call(

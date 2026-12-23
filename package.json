@@ -1,5 +1,5 @@
 {
-  "name": "validahdah",
+  "name": "vali",
   "version": "0.9.2",
   "private": true,
   "type": "module",
@@ -7,15 +7,15 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "build": "npm run build:web && go build -buildvcs=false -trimpath -o bin/validahdah ./backend",
+    "build": "npm run build:web && go build -buildvcs=false -trimpath -o bin/vali ./backend",
     "typecheck": "tsc -p web/tsconfig.json",
     "build:web": "npm run typecheck && vite build --config web/vite.config.ts",
-    "start": "./bin/validahdah",
+    "start": "./bin/vali",
     "dev": "npm run build:web && go run -buildvcs=false ./backend",
     "test": "node tests/run.mjs",
     "test:browser": "node tests/run.mjs --browser",
     "test:supervisor": "bash tests/update-supervisor.sh && bash tests/install.sh",
-    "check": "npm ci && npm run build:web && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/validahdah ./backend && npm test && npm run test:browser && npm run test:supervisor",
+    "check": "npm ci && npm run build:web && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/vali ./backend && npm test && npm run test:browser && npm run test:supervisor",
     "format": "prettier --write web tests/*.mjs *.json .github/workflows/ci.yml && gofmt -w backend"
   },
   "devDependencies": {

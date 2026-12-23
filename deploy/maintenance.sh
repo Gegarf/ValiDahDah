@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Installé sous /usr/local/lib, détenu par root. Aucun contenu fourni par le portail n'est exécuté.
 set -Eeuo pipefail
-ETC=/etc/validahdah-go
-DATA=/var/lib/validahdah-go
-CONTROL=/var/lib/validahdah-go-control
-BASE=/opt/validahdah-go
-BACKUPS=/var/backups/validahdah-go
+ETC=/etc/vali-go
+DATA=/var/lib/vali-go
+CONTROL=/var/lib/vali-go-control
+BASE=/opt/vali-go
+BACKUPS=/var/backups/vali-go
 [[ -r "$ETC/app.env" ]] || exit 0
 exec 9>"$CONTROL/maintenance.lock"
 flock -n 9 || exit 0
@@ -36,31 +36,31 @@ backup(){
  local suffix file
  suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
  file="$BACKUPS/backup-$(date -u +%Y%m%dT%H%M%SZ)-$suffix.tar.gz"
- if runuser -u validahdah-go -- env DATA_DIR="$DATA" "$BASE/current/validahdah" backup "$file"; then
-   if ! runuser -u validahdah-go -- env DATA_DIR="$DATA" "$BASE/current/validahdah" verify-backup "$file"; then
-    runuser -u validahdah-go -- mv -- "$file" "$file.failed"
+ if runuser -u vali-go -- env DATA_DIR="$DATA" "$BASE/current/vali" backup "$file"; then
+   if ! runuser -u vali-go -- env DATA_DIR="$DATA" "$BASE/current/vali" verify-backup "$file"; then
+    runuser -u vali-go -- mv -- "$file" "$file.failed"
     return 1
    fi
    # Never follow symbolic links; only the dedicated unprivileged user can delete its old archives.
-   runuser -u validahdah-go -- find "$BACKUPS" -maxdepth 1 -type f -name 'backup-*.tar.gz' -mtime "+$KEEP_BACKUP_DAYS" -delete
+   runuser -u vali-go -- find "$BACKUPS" -maxdepth 1 -type f -name 'backup-*.tar.gz' -mtime "+$KEEP_BACKUP_DAYS" -delete
    return 0
  fi
  return 1
 }
 switch_release(){
  local tag="$1"
- valid_tag "$tag"; [[ -x "$BASE/releases/$tag/validahdah" ]]
+ valid_tag "$tag"; [[ -x "$BASE/releases/$tag/vali" ]]
  ln -sfn "$BASE/releases/$tag" "$BASE/current.next"
  mv -Tf "$BASE/current.next" "$BASE/current"
 }
 health(){
  local tag="$1" pid actual header i
  for i in {1..30}; do
-  pid=$(systemctl show -p MainPID --value validahdah-go.service 2>/dev/null || true)
+  pid=$(systemctl show -p MainPID --value vali-go.service 2>/dev/null || true)
   if [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then
    actual=$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)
-   if [[ "$actual" == "$BASE/releases/$tag/validahdah" ]] && systemctl is-active --quiet validahdah-go.service; then
-    header=$(curl -fsS --noproxy '*' --max-time 2 -D - -o /dev/null "http://127.0.0.1:$PORT/health" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="x-validahdah-version:" {print $2}' || true)
+   if [[ "$actual" == "$BASE/releases/$tag/vali" ]] && systemctl is-active --quiet vali-go.service; then
+    header=$(curl -fsS --noproxy '*' --max-time 2 -D - -o /dev/null "http://127.0.0.1:$PORT/health" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="x-vali-version:" {print $2}' || true)
     [[ "$header" == "${tag#v}" ]] && return 0
    fi
   fi
@@ -78,7 +78,7 @@ if [[ -f "$CONTROL/installing" ]]; then
   status success "Version installée et contrôlée après une interruption."
  elif valid_tag "$previous"; then
   switch_release "$previous"
-  systemctl restart validahdah-go.service
+  systemctl restart vali-go.service
   if health "$previous"; then
    installed="$previous"; rm -f "$CONTROL/installing"; status failed "Installation interrompue : version précédente rétablie."
   else
@@ -114,7 +114,7 @@ if [[ "$installed" == "$remote" ]]; then status up-to-date "Le serveur possède 
 if [[ -n "$installed" && "$(printf '%s\n%s\n' "$installed" "$remote" | sort -V | tail -1)" != "$remote" ]]; then
  status refused "La dernière publication est antérieure à la version installée."; exit 0
 fi
-asset="validahdah-linux-$ARCH"
+asset="vali-linux-$ARCH"
 if ! jq -e --arg asset "$asset" '([.assets[].name]|index($asset)) != null and ([.assets[].name]|index("SHA256SUMS")) != null' "$payload" >/dev/null; then
  status waiting "Les fichiers de cette version ne sont pas encore disponibles."; exit 0
 fi
@@ -122,18 +122,18 @@ if (( ! install_requested )); then status available "Une version stable est disp
 status running "Téléchargement de l’exécutable et vérification SHA-256."
 stage=$(mktemp -d "$BASE/releases/.stage.XXXXXX")
 download(){ curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 180 "$repo/releases/download/$remote/$1" -o "$stage/$2"; }
-download "$asset" validahdah
+download "$asset" vali
 download SHA256SUMS SHA256SUMS
 expected=$(awk -v asset="$asset" '$2==asset {print $1}' "$stage/SHA256SUMS")
 [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
-actual=$(sha256sum "$stage/validahdah" | awk '{print $1}')
+actual=$(sha256sum "$stage/vali" | awk '{print $1}')
 [[ "$actual" == "$expected" ]]
 rm -f "$stage/SHA256SUMS"
-chmod 755 "$stage" "$stage/validahdah"
+chmod 755 "$stage" "$stage/vali"
 # Never execute the downloaded application as root.
-[[ "$(runuser -u validahdah-go -- "$stage/validahdah" --version)" == "${remote#v}" ]]
+[[ "$(runuser -u vali-go -- "$stage/vali" --version)" == "${remote#v}" ]]
 if [[ -e "$BASE/releases/$remote" ]]; then
- [[ "$(sha256sum "$BASE/releases/$remote/validahdah" | awk '{print $1}')" == "$expected" ]] || { status refused "Le contenu d'une version déjà téléchargée a changé."; exit 1; }
+ [[ "$(sha256sum "$BASE/releases/$remote/vali" | awk '{print $1}')" == "$expected" ]] || { status refused "Le contenu d'une version déjà téléchargée a changé."; exit 1; }
 else
  mv -T "$stage" "$BASE/releases/$remote"; stage=""
 fi
@@ -147,13 +147,13 @@ printf '%s\n' "$previous" > "$CONTROL/previous"
 printf '%s\n' "$remote" > "$CONTROL/installing"
 status deploying "Redémarrage et vérification de la nouvelle version."
 switch_release "$remote"
-if systemctl restart validahdah-go.service && health "$remote"; then
+if systemctl restart vali-go.service && health "$remote"; then
  installed="$remote"; rm -f "$CONTROL/installing"
  status success "Mise à jour installée et vérifiée."
 else
  if valid_tag "$previous"; then
   switch_release "$previous"
-  if systemctl restart validahdah-go.service && health "$previous"; then
+  if systemctl restart vali-go.service && health "$previous"; then
    installed="$previous"; rm -f "$CONTROL/installing"
    status failed "Nouvelle version indisponible : version précédente rétablie. Sauvegarde conservée."
   else

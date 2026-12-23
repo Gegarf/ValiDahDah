@@ -105,7 +105,7 @@ func (a *App) handler() http.Handler {
 			http.Error(w, "indisponible", 503)
 			return
 		}
-		w.Header().Set("X-ValiDahDah-Version", version)
+		w.Header().Set("X-Vali-Version", version)
 		w.Header().Set("Content-Type", "text/plain")
 		fmt.Fprint(w, "ok")
 	})
@@ -170,7 +170,7 @@ func main() {
 	c := readConfig()
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
 		if len(os.Args) != 3 {
-			panic("Usage: validahdah backup /chemin/backup.tar.gz")
+			panic("Usage: vali backup /chemin/backup.tar.gz")
 		}
 		must(createBackup(c.DataDir, os.Args[2]))
 		return
@@ -236,7 +236,7 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Printf("ValiDahDah %s, écoute %s", version, srv.Addr)
+	log.Printf("Vali %s, écoute %s", version, srv.Addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		panic(err)
 	}

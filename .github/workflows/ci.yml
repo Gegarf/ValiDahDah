@@ -79,13 +79,13 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build \
               -buildvcs=false -trimpath \
               -ldflags "-s -w -X main.version=$version" \
-              -o "release/validahdah-linux-$arch" ./backend
+              -o "release/vali-linux-$arch" ./backend
           done
 
-          tar -czf release/validahdah-install.tar.gz deploy README.md .env.example THIRD_PARTY_LICENSES
+          tar -czf release/vali-install.tar.gz deploy README.md .env.example THIRD_PARTY_LICENSES
           cp compose.yaml release/compose.yaml
-          cp deploy/bootstrap.sh release/validahdah-install.sh
-          (cd release && sha256sum validahdah-linux-amd64 validahdah-linux-arm64 validahdah-install.tar.gz validahdah-install.sh compose.yaml > SHA256SUMS)
+          cp deploy/bootstrap.sh release/vali-install.sh
+          (cd release && sha256sum vali-linux-amd64 vali-linux-arm64 vali-install.tar.gz vali-install.sh compose.yaml > SHA256SUMS)
 
       - name: Joindre les artefacts à la release
         env:
@@ -119,5 +119,5 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/gegarf/validahdah:${{ github.event.release.tag_name }}
-            ghcr.io/gegarf/validahdah:latest
+            ghcr.io/gegarf/vali:${{ github.event.release.tag_name }}
+            ghcr.io/gegarf/vali:latest

@@ -1,0 +1,10 @@
+[Unit]
+Description=Vali - contrôle des demandes de maintenance
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=1min
+Unit=vali-go-maintenance.service
+
+[Install]
+WantedBy=timers.target

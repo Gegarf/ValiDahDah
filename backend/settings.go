@@ -15,7 +15,7 @@ import (
 	"unicode"
 )
 
-const defaultPortalName = "ValiDahDah"
+const defaultPortalName = "Vali"
 
 func portalName(q Store) string {
 	if row := first(q, "SELECT value FROM settings WHERE key='portal_name'"); row != nil && str(row["value"]) != "" {

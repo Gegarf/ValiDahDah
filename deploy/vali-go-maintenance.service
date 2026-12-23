@@ -1,10 +1,10 @@
 [Unit]
-Description=ValiDahDah - mises à jour et sauvegardes
+Description=Vali - mises à jour et sauvegardes
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/lib/validahdah-go/maintenance.sh
+ExecStart=/usr/local/lib/vali-go/maintenance.sh
 TimeoutStartSec=30min
 UMask=0077

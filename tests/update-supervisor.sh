@@ -7,7 +7,7 @@ mkdir -p "$tmp"/{etc,data,control,base/releases,backups,bin}
 sed -e "s|^ETC=.*|ETC=$tmp/etc|" -e "s|^DATA=.*|DATA=$tmp/data|" -e "s|^CONTROL=.*|CONTROL=$tmp/control|" -e "s|^BASE=.*|BASE=$tmp/base|" -e "s|^BACKUPS=.*|BACKUPS=$tmp/backups|" deploy/maintenance.sh > "$tmp/maintenance.sh"
 cp deploy/read-config.sh "$tmp/"
 cat > "$tmp/etc/app.env" <<'EOT'
-REPOSITORY=studio/validahdah
+REPOSITORY=studio/vali
 PORT=8088
 ARCH=amd64
 KEEP_BACKUP_DAYS=14
@@ -15,7 +15,7 @@ ADMIN_PASSWORD=$(touch "$MOCK_DIR/config-executed")
 EOT
 export MOCK_DIR="$tmp" PATH="$tmp/bin:$PATH"
 mkdir -p "$tmp/base/releases/v0.5.0"
-echo 0.5.0 > "$tmp/base/releases/v0.5.0/validahdah"; chmod +x "$tmp/base/releases/v0.5.0/validahdah"
+echo 0.5.0 > "$tmp/base/releases/v0.5.0/vali"; chmod +x "$tmp/base/releases/v0.5.0/vali"
 ln -s "$tmp/base/releases/v0.5.0" "$tmp/base/current"
 echo v0.5.1 > "$tmp/remote"
 cat > "$tmp/bin/curl" <<'EOT'
@@ -27,16 +27,16 @@ while (($#)); do case "$1" in
 esac; shift; done
 tag=$(cat "$MOCK_DIR/remote")
 if [[ "$url" == *api.github.com* ]]; then
- jq -n --arg tag "$tag" '{tag_name:$tag,draft:false,prerelease:false,body:"Notes de test",assets:[{name:"validahdah-linux-amd64"},{name:"SHA256SUMS"}]}' > "$out"; printf 200
-elif [[ "$url" == */validahdah-linux-amd64 ]]; then
+ jq -n --arg tag "$tag" '{tag_name:$tag,draft:false,prerelease:false,body:"Notes de test",assets:[{name:"vali-linux-amd64"},{name:"SHA256SUMS"}]}' > "$out"; printf 200
+elif [[ "$url" == */vali-linux-amd64 ]]; then
  printf '%s\n' "${tag#v}" > "$out"
 elif [[ "$url" == */SHA256SUMS ]]; then
  sha=$(printf '%s\n' "${tag#v}"|sha256sum|awk '{print $1}')
  [[ ! -e "$MOCK_DIR/bad-hash" ]] || sha=$(printf "%064d" 0)
- printf '%s  validahdah-linux-amd64\n' "$sha" > "$out"
+ printf '%s  vali-linux-amd64\n' "$sha" > "$out"
 else
  current=$(/usr/bin/readlink "$MOCK_DIR/base/current")
- printf 'HTTP/1.1 200 OK\r\nX-ValiDahDah-Version: %s\r\n\r\n' "${current##*/v}"
+ printf 'HTTP/1.1 200 OK\r\nX-Vali-Version: %s\r\n\r\n' "${current##*/v}"
 fi
 EOT
 cat > "$tmp/bin/runuser" <<'EOT'
@@ -71,7 +71,7 @@ esac
 EOT
 cat > "$tmp/bin/readlink" <<'EOT'
 #!/bin/bash
-if [[ "$*" == *"/proc/12345/exe"* ]]; then echo "$(/usr/bin/readlink "$MOCK_DIR/base/current")/validahdah"; else exec /usr/bin/readlink "$@"; fi
+if [[ "$*" == *"/proc/12345/exe"* ]]; then echo "$(/usr/bin/readlink "$MOCK_DIR/base/current")/vali"; else exec /usr/bin/readlink "$@"; fi
 EOT
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*

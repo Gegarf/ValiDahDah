@@ -43,7 +43,7 @@ let commentWidth = 340;
 
 try {
   const saved = JSON.parse(
-    localStorage.getItem("validahdah-display") || "null",
+    localStorage.getItem("vali-display") || "null",
   );
   if (
     saved &&
@@ -65,7 +65,7 @@ applyCommentWidth();
 
 function readingPreferenceKey(doc: Doc) {
   const role = previewing() ? "preview" : state.auth?.role;
-  return `validahdah-reading:${role}:${doc.id}:${doc.created_at}`;
+  return `vali-reading:${role}:${doc.id}:${doc.created_at}`;
 }
 
 function restoreReadingPreferences(doc: Doc) {
@@ -293,7 +293,7 @@ function bindCommentDivider() {
   const finish = () => {
     try {
       localStorage.setItem(
-        "validahdah-display",
+        "vali-display",
         JSON.stringify({ width: commentWidth }),
       );
     } catch {}

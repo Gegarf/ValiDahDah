@@ -1,15 +1,15 @@
 [Unit]
-Description=ValiDahDah - portail de relecture et validation
+Description=Vali - portail de relecture et validation
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=validahdah-go
-Group=validahdah-go
-WorkingDirectory=/opt/validahdah-go/current
-EnvironmentFile=/etc/validahdah-go/app.env
-ExecStart=/opt/validahdah-go/current/validahdah
+User=vali-go
+Group=vali-go
+WorkingDirectory=/opt/vali-go/current
+EnvironmentFile=/etc/vali-go/app.env
+ExecStart=/opt/vali-go/current/vali
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=30
@@ -19,8 +19,8 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/validahdah-go
-ReadOnlyPaths=/var/lib/validahdah-go-control /var/backups/validahdah-go
+ReadWritePaths=/var/lib/vali-go
+ReadOnlyPaths=/var/lib/vali-go-control /var/backups/vali-go
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

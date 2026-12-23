@@ -112,7 +112,7 @@ func createAnnotatedPDF(ctx context.Context, dataDir, storage string, remarks, d
 			continue
 		}
 		col := color.NewSimpleColor(0xa1732c)
-		ann := model.NewTextAnnotation(annotationRect(attrsFor(page), coordinate(c["x"]), coordinate(c["y"])), 0, content, "validahdah-"+randomHex(12), "", model.AnnPrint|model.AnnNoZoom|model.AnnNoRotate, &col, str(c["author"]), nil, nil, "", fmt.Sprintf("Remarque %d", num(c["number"])), 0, 0, 0, false, "Comment")
+		ann := model.NewTextAnnotation(annotationRect(attrsFor(page), coordinate(c["x"]), coordinate(c["y"])), 0, content, "vali-"+randomHex(12), "", model.AnnPrint|model.AnnNoZoom|model.AnnNoRotate, &col, str(c["author"]), nil, nil, "", fmt.Sprintf("Remarque %d", num(c["number"])), 0, 0, 0, false, "Comment")
 		if created, err := time.Parse(time.RFC3339Nano, str(c["created_at"])); err == nil {
 			ann.CreationDate = types.DateString(created)
 		}
@@ -130,7 +130,7 @@ func createAnnotatedPDF(ctx context.Context, dataDir, storage string, remarks, d
 	}
 	// Place the general discussion on the first page, away from the plan's pins.
 	col := color.NewSimpleColor(0x82917f)
-	ann := model.NewTextAnnotation(annotationRect(attrsFor(1), .03, .03), 0, conversation.String(), "validahdah-"+randomHex(12), "", model.AnnPrint|model.AnnNoZoom|model.AnnNoRotate, &col, "ValiDahDah", nil, nil, "", "Échanges et décisions", 0, 0, 0, false, "Note")
+	ann := model.NewTextAnnotation(annotationRect(attrsFor(1), .03, .03), 0, conversation.String(), "vali-"+randomHex(12), "", model.AnnPrint|model.AnnNoZoom|model.AnnNoRotate, &col, "Vali", nil, nil, "", "Échanges et décisions", 0, 0, 0, false, "Note")
 	annotations[1] = append(annotations[1], ann)
 	added, err := pdfcpu.AddAnnotationsMap(ctx, pdf, annotations, false)
 	must(err)

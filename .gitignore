@@ -14,8 +14,8 @@ deploy.conf
 node_modules/
 dist/
 bin/
-/validahdah
-/validahdah-linux-*
+/vali
+/vali-linux-*
 /SHA256SUMS
 *.exe
 *.test

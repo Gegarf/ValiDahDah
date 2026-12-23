@@ -1,6 +1,6 @@
 services:
-  validahdah:
-    image: ghcr.io/gegarf/validahdah:${IMAGE_TAG:-latest}
+  vali:
+    image: ghcr.io/gegarf/vali:${IMAGE_TAG:-latest}
     pull_policy: always
     restart: unless-stopped
     environment:
@@ -9,7 +9,7 @@ services:
     ports:
       - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8088}:8088"
     volumes:
-      - data:/var/lib/validahdah-go
+      - data:/var/lib/vali-go
     read_only: true
     tmpfs:
       - /tmp:mode=1777,nosuid,nodev,noexec

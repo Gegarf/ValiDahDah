@@ -1,4 +1,4 @@
-module validahdah
+module vali
 
 go 1.26.12
 

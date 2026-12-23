@@ -2,18 +2,18 @@
 # sudo bash deploy/install.sh [compte/depot]
 set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { echo "Exécutez avec sudo."; exit 1; }
-repo=${1:-Gegarf/ValiDahDah}
+repo=${1:-Gegarf/Vali}
 [[ $# -le 1 && "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "Usage : sudo bash deploy/install.sh [compte/depot]"; exit 1; }
 for cmd in curl jq flock sha256sum runuser systemctl useradd ss; do command -v "$cmd" >/dev/null || { echo "Installez $cmd."; exit 1; }; done
 case "$(uname -m)" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo "Architecture non prise en charge : $(uname -m)"; exit 1;; esac
 dir=$(cd -- "$(dirname -- "$0")" && pwd)
 source "$dir/read-config.sh"
-ETC=/etc/validahdah-go
-DATA=/var/lib/validahdah-go
-CONTROL=/var/lib/validahdah-go-control
-BASE=/opt/validahdah-go
-BACKUPS=/var/backups/validahdah-go
-LIB=/usr/local/lib/validahdah-go
+ETC=/etc/vali-go
+DATA=/var/lib/vali-go
+CONTROL=/var/lib/vali-go-control
+BASE=/opt/vali-go
+BACKUPS=/var/backups/vali-go
+LIB=/usr/local/lib/vali-go
 UNITS=/etc/systemd/system
 
 install -d -m 755 "$CONTROL"
@@ -45,8 +45,8 @@ if [[ -s "$ETC/app.env" ]]; then
  valid_port "$old_port" || { echo "Le port configuré est invalide."; exit 1; }
  [[ "$retention" =~ ^[0-9]{1,4}$ ]] || { echo "La rétention configurée est invalide."; exit 1; }
  existing=1
- [[ ! -x "$BASE/current/validahdah" ]] || installed=1
- id validahdah-go >/dev/null 2>&1 || { echo "Compte système absent. Vérifiez l’installation existante."; exit 1; }
+ [[ ! -x "$BASE/current/vali" ]] || installed=1
+ id vali-go >/dev/null 2>&1 || { echo "Compte système absent. Vérifiez l’installation existante."; exit 1; }
  echo "Installation existante détectée. Appuyez sur Entrée pour conserver une valeur."
 elif [[ -e "$ETC/app.env" ]]; then
  echo "Installation incomplète : app.env est absent ou vide. Vérifiez la configuration avant de continuer."; exit 1
@@ -56,7 +56,7 @@ while true; do
  port=$(prompt 'Port local (1024 à 65535)' "$old_port")
  if ! valid_port "$port"; then echo "Port invalide."; continue; fi
  port=$((10#$port))
- if [[ -n "$(ss -H -ltn "sport = :$port")" ]] && { [[ "$port" != "$old_port" ]] || (( ! installed )) || ! systemctl is-active --quiet validahdah-go.service; }; then
+ if [[ -n "$(ss -H -ltn "sport = :$port")" ]] && { [[ "$port" != "$old_port" ]] || (( ! installed )) || ! systemctl is-active --quiet vali-go.service; }; then
   echo "Le port $port est déjà utilisé. Choisissez un autre port."
   continue
  fi
@@ -89,14 +89,14 @@ if (( installed )); then
 fi
 if (( update )); then
  release=$(curl --proto '=https' --proto-redir '=https' -fsSL --max-time 40 "https://api.github.com/repos/$repo/releases/latest") || { echo "Publiez une GitHub Release stable avant l’installation."; exit 1; }
- jq -e --arg asset "validahdah-linux-$arch" '(.tag_name|test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.draft==false) and (.prerelease==false) and (([.assets[].name]|index($asset)) != null) and (([.assets[].name]|index("SHA256SUMS")) != null)' <<< "$release" >/dev/null || { echo "Publication stable ou fichiers d'installation manquants."; exit 1; }
+ jq -e --arg asset "vali-linux-$arch" '(.tag_name|test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.draft==false) and (.prerelease==false) and (([.assets[].name]|index($asset)) != null) and (([.assets[].name]|index("SHA256SUMS")) != null)' <<< "$release" >/dev/null || { echo "Publication stable ou fichiers d'installation manquants."; exit 1; }
 fi
 
 if (( ! existing )); then
- id validahdah-go >/dev/null 2>&1 || useradd --system --user-group --home-dir "$DATA" --shell /usr/sbin/nologin validahdah-go
+ id vali-go >/dev/null 2>&1 || useradd --system --user-group --home-dir "$DATA" --shell /usr/sbin/nologin vali-go
  install -d -m 700 "$ETC"
  install -d -m 755 "$BASE" "$BASE/releases" "$LIB"
- install -d -o validahdah-go -g validahdah-go -m 700 "$DATA" "$BACKUPS"
+ install -d -o vali-go -g vali-go -m 700 "$DATA" "$BACKUPS"
 fi
 # Protect changes to the health-check port from concurrent maintenance.
 exec 9>"$CONTROL/maintenance.lock"
@@ -118,7 +118,7 @@ cleanup() {
     fi
    done
    if (( installed )); then
-    systemctl restart validahdah-go.service || echo "Redémarrage après restauration impossible. Consultez systemctl status validahdah-go." >&2
+    systemctl restart vali-go.service || echo "Redémarrage après restauration impossible. Consultez systemctl status vali-go." >&2
    fi
   else
    rm -f -- "$ETC/app.env"
@@ -137,7 +137,7 @@ if (( existing )); then
  done
  awk '!/^[[:space:]]*(PORT|PUBLIC_URL|SECURE_COOKIE|REPOSITORY|ARCH|KEEP_BACKUP_DAYS)[[:space:]]*=/' "$ETC/app.env" > "$stage/app.env"
 else
- printf '# ValiDahDah — configuration serveur\nHOST=127.0.0.1\nDATA_DIR=%s\nUPDATE_ENABLED=1\nUPDATE_STATUS_PATH=%s/status.json\n' "$DATA" "$CONTROL" > "$stage/app.env"
+ printf '# Vali — configuration serveur\nHOST=127.0.0.1\nDATA_DIR=%s\nUPDATE_ENABLED=1\nUPDATE_STATUS_PATH=%s/status.json\n' "$DATA" "$CONTROL" > "$stage/app.env"
 fi
 printf 'PORT=%s\nPUBLIC_URL=%s\nSECURE_COOKIE=%s\n' "$port" "$url" "$secure" >> "$stage/app.env"
 printf 'REPOSITORY=%s\nARCH=%s\nKEEP_BACKUP_DAYS=%s\n' "$repo" "$arch" "$days" >> "$stage/app.env"
@@ -146,34 +146,34 @@ mv -f -- "$stage/app.env" "$ETC/app.env"
 umask 022
 install -d -m 755 "$LIB"
 install -m 755 "$dir/read-config.sh" "$dir/maintenance.sh" "$dir/restore.sh" "$LIB/"
-install -m 644 "$dir/validahdah-go.service" "$dir/validahdah-go-maintenance.service" "$dir/validahdah-go-maintenance.timer" "$UNITS/"
+install -m 644 "$dir/vali-go.service" "$dir/vali-go-maintenance.service" "$dir/vali-go-maintenance.timer" "$UNITS/"
 systemctl daemon-reload
-systemctl enable validahdah-go.service
+systemctl enable vali-go.service
 health() {
  local tag header
  tag=$(basename "$(readlink -f "$BASE/current")")
  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
- header=$(curl -fsS --noproxy '*' --retry 5 --retry-connrefused --max-time 3 -D - -o /dev/null "http://127.0.0.1:$port/health" | tr -d '\r' | awk 'tolower($1)=="x-validahdah-version:" {print $2}') || return 1
- [[ "$header" == "${tag#v}" ]] && systemctl is-active --quiet validahdah-go.service
+ header=$(curl -fsS --noproxy '*' --retry 5 --retry-connrefused --max-time 3 -D - -o /dev/null "http://127.0.0.1:$port/health" | tr -d '\r' | awk 'tolower($1)=="x-vali-version:" {print $2}') || return 1
+ [[ "$header" == "${tag#v}" ]] && systemctl is-active --quiet vali-go.service
 }
 if (( installed )); then
- if ! systemctl restart validahdah-go.service || ! health; then
+ if ! systemctl restart vali-go.service || ! health; then
   echo "Service indisponible sur le port $port."; exit 1
  fi
 fi
 rollback=0
 flock -u 9
 if (( update )); then
- runuser -u validahdah-go -- touch "$DATA/update-request"
- if ! systemctl start validahdah-go-maintenance.service; then
-  systemctl status validahdah-go-maintenance.service --no-pager || true
-  echo "Échec de l’installation ; consultez journalctl -u validahdah-go-maintenance.service."; exit 1
+ runuser -u vali-go -- touch "$DATA/update-request"
+ if ! systemctl start vali-go-maintenance.service; then
+  systemctl status vali-go-maintenance.service --no-pager || true
+  echo "Échec de l’installation ; consultez journalctl -u vali-go-maintenance.service."; exit 1
  fi
 fi
-systemctl enable --now validahdah-go-maintenance.timer
-if ! systemctl start validahdah-go.service || ! health; then
- systemctl status validahdah-go.service --no-pager || true
- echo "Service indisponible ; consultez journalctl -u validahdah-go.service."; exit 1
+systemctl enable --now vali-go-maintenance.timer
+if ! systemctl start vali-go.service || ! health; then
+ systemctl status vali-go.service --no-pager || true
+ echo "Service indisponible ; consultez journalctl -u vali-go.service."; exit 1
 fi
 echo "Installation opérationnelle : $url"
 echo "Proxy inverse : http://127.0.0.1:$port"

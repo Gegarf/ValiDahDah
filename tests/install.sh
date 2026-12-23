@@ -13,7 +13,7 @@ sed -e '/^\[\[ \$EUID -eq 0 \]\]/d' \
  -e "s|^UNITS=.*|UNITS=$tmp/units|" deploy/install.sh > "$tmp/deploy/install.sh"
 cat > "$tmp/bin/id" <<'MOCK'
 #!/usr/bin/env bash
-[[ "$*" == validahdah-go ]]
+[[ "$*" == vali-go ]]
 MOCK
 cat > "$tmp/bin/install" <<'MOCK'
 #!/usr/bin/env bash
@@ -25,10 +25,10 @@ exec /usr/bin/install "${args[@]}"
 MOCK
 cat > "$tmp/bin/runuser" <<'MOCK'
 #!/usr/bin/env bash
-if [[ "$1 $2 $3 $4" == '-u validahdah-go -- touch' ]]; then
+if [[ "$1 $2 $3 $4" == '-u vali-go -- touch' ]]; then
  shift 4
  exec touch "$@"
-elif [[ "$1 $2 $3 $4" == '-u validahdah-go -- cp' || "$1 $2 $3 $4" == '-u validahdah-go -- chmod' ]]; then
+elif [[ "$1 $2 $3 $4" == '-u vali-go -- cp' || "$1 $2 $3 $4" == '-u vali-go -- chmod' ]]; then
  shift 3
  exec "$@"
 elif [[ "$*" == *" restore-backup "* ]]; then
@@ -43,7 +43,7 @@ fi
 MOCK
 cat > "$tmp/bin/chown" <<'MOCK'
 #!/usr/bin/env bash
-[[ "$1" == validahdah-go:validahdah-go && "$2" == "$MOCK_INSTALL/data.restore."* ]]
+[[ "$1" == vali-go:vali-go && "$2" == "$MOCK_INSTALL/data.restore."* ]]
 MOCK
 cat > "$tmp/bin/ss" <<'MOCK'
 #!/usr/bin/env bash
@@ -56,20 +56,20 @@ set -e
 root=$MOCK_INSTALL
 printf '%s\n' "$*" >> "$root/systemctl.log"
 case "$*" in
- 'is-active --quiet validahdah-go.service') [[ -f "$root/active-port" ]];;
- 'start validahdah-go-maintenance.service')
+ 'is-active --quiet vali-go.service') [[ -f "$root/active-port" ]];;
+ 'start vali-go-maintenance.service')
    [[ -f "$root/data/update-request" ]]
    rm "$root/data/update-request"
    mkdir -p "$root/base/releases/v0.7.0"
-   printf '#!/bin/sh\nexit 0\n' > "$root/base/releases/v0.7.0/validahdah"
-   chmod +x "$root/base/releases/v0.7.0/validahdah"
+   printf '#!/bin/sh\nexit 0\n' > "$root/base/releases/v0.7.0/vali"
+   chmod +x "$root/base/releases/v0.7.0/vali"
    ln -sfn "$root/base/releases/v0.7.0" "$root/base/current"
    sed -n 's/^PORT=//p' "$root/etc/app.env" > "$root/active-port";;
- 'restart validahdah-go.service'|'start validahdah-go.service')
+ 'restart vali-go.service'|'start vali-go.service')
    port=$(sed -n 's/^PORT=//p' "$root/etc/app.env")
    [[ "$port" != "$(cat "$root/fail-port" 2>/dev/null || true)" ]] || exit 1
    printf '%s\n' "$port" > "$root/active-port";;
- 'stop validahdah-go.service') rm -f "$root/active-port";;
+ 'stop vali-go.service') rm -f "$root/active-port";;
  *) exit 0;;
 esac
 MOCK
@@ -77,7 +77,7 @@ cat > "$tmp/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -e
 if [[ "$*" == *api.github.com* ]]; then
- echo '{"tag_name":"v0.7.0","draft":false,"prerelease":false,"assets":[{"name":"validahdah-linux-amd64"},{"name":"validahdah-linux-arm64"},{"name":"SHA256SUMS"},{"name":"validahdah-install.tar.gz"}]}'
+ echo '{"tag_name":"v0.7.0","draft":false,"prerelease":false,"assets":[{"name":"vali-linux-amd64"},{"name":"vali-linux-arm64"},{"name":"SHA256SUMS"},{"name":"vali-install.tar.gz"}]}'
 elif [[ "$*" == *github.com/*/releases/download/v0.7.0/* ]]; then
  url=""; output=""
  while (($#)); do
@@ -92,7 +92,7 @@ else
  url=${*: -1}; port=${url#http://127.0.0.1:}; port=${port%/health}
  [[ "$port" == "$(cat "$MOCK_INSTALL/active-port")" ]]
  [[ ! -e "$MOCK_INSTALL/data/restore-fail" ]]
- printf 'HTTP/1.1 200 OK\r\nX-ValiDahDah-Version: 0.7.0\r\n'
+ printf 'HTTP/1.1 200 OK\r\nX-Vali-Version: 0.7.0\r\n'
 fi
 MOCK
 chmod +x "$tmp/bin/"*
@@ -103,7 +103,7 @@ grep -Fxq 'PORT=8088' "$tmp/etc/app.env"
 grep -Fxq 'PUBLIC_URL=https://portal.example' "$tmp/etc/app.env"
 grep -Fxq 'SECURE_COOKIE=1' "$tmp/etc/app.env"
 grep -Fxq 'KEEP_BACKUP_DAYS=14' "$tmp/etc/app.env"
-grep -Fxq 'REPOSITORY=Gegarf/ValiDahDah' "$tmp/etc/app.env"
+grep -Fxq 'REPOSITORY=Gegarf/Vali' "$tmp/etc/app.env"
 [[ "$(stat -c '%a' "$tmp/etc/app.env")" == 600 ]]
 printf 'ADMIN_PASSWORD=fixture\n# configuration privée\n' >> "$tmp/etc/app.env"
 mkdir -p "$tmp/data/pdf"
@@ -115,7 +115,7 @@ grep -Fxq 'PUBLIC_URL=https://new.example' "$tmp/etc/app.env"
 grep -Fxq 'KEEP_BACKUP_DAYS=30' "$tmp/etc/app.env"
 grep -Fxq 'ADMIN_PASSWORD=fixture' "$tmp/etc/app.env"
 [[ "$(cat "$tmp/data/pdf/document.pdf")" == 'données de test' ]]
-[[ "$(grep -c '^start validahdah-go-maintenance.service$' "$tmp/systemctl.log")" == 1 ]]
+[[ "$(grep -c '^start vali-go-maintenance.service$' "$tmp/systemctl.log")" == 1 ]]
 # Entrée conserve les valeurs et le port actuellement utilisé par le service.
 printf '\n\n\n\n' | bash "$installer"
 grep -Fxq 'PUBLIC_URL=https://new.example' "$tmp/etc/app.env"
@@ -133,7 +133,7 @@ rm "$tmp/fail-port"
 # Reconfiguration réussie et conservation du secret.
 printf '\n\n\n\n' | bash "$installer"
 grep -Fxq 'KEEP_BACKUP_DAYS=30' "$tmp/etc/app.env"
-grep -Fxq 'REPOSITORY=Gegarf/ValiDahDah' "$tmp/etc/app.env"
+grep -Fxq 'REPOSITORY=Gegarf/Vali' "$tmp/etc/app.env"
 grep -Fxq 'ADMIN_PASSWORD=fixture' "$tmp/etc/app.env"
 [[ "$(grep -c '^PORT=' "$tmp/etc/app.env")" == 1 ]]
 [[ "$(stat -c '%a' "$tmp/etc/app.env")" == 600 ]]
@@ -141,7 +141,7 @@ cmp deploy/maintenance.sh "$tmp/lib/maintenance.sh"
 # Mise à jour explicitement demandée et URL locale : le cookie sécurisé est désactivé.
 printf '8100\nhttp://localhost:8100\n\no\n' | bash "$installer"
 grep -Fxq 'SECURE_COOKIE=0' "$tmp/etc/app.env"
-[[ "$(grep -c '^start validahdah-go-maintenance.service$' "$tmp/systemctl.log")" == 2 ]]
+[[ "$(grep -c '^start vali-go-maintenance.service$' "$tmp/systemctl.log")" == 2 ]]
 # Adapter automatiquement l'adresse locale par défaut au nouveau port.
 printf '8101\n\n\nn\n' | bash "$installer"
 grep -Fxq 'PUBLIC_URL=http://localhost:8101' "$tmp/etc/app.env"
@@ -175,7 +175,7 @@ echo "Restauration : OK (préparation, conservation des données et retour arri�
 mkdir -p "$tmp/assets" "$tmp/archive/deploy"
 cat > "$tmp/archive/deploy/install.sh" <<'MOCK'
 #!/usr/bin/env bash
-[[ "$1" == Gegarf/ValiDahDah ]]
+[[ "$1" == Gegarf/Vali ]]
 touch "$MOCK_INSTALL/bootstrap-started"
 MOCK
 cat > "$tmp/bin/sudo" <<'MOCK'
@@ -184,13 +184,13 @@ cat > "$tmp/bin/sudo" <<'MOCK'
 exec "$@"
 MOCK
 chmod +x "$tmp/bin/sudo"
-tar -czf "$tmp/assets/validahdah-install.tar.gz" -C "$tmp/archive" deploy
-(cd "$tmp/assets" && sha256sum validahdah-install.tar.gz > SHA256SUMS)
+tar -czf "$tmp/assets/vali-install.tar.gz" -C "$tmp/archive" deploy
+(cd "$tmp/assets" && sha256sum vali-install.tar.gz > SHA256SUMS)
 sed 's|/dev/tty|/dev/null|g' deploy/bootstrap.sh > "$tmp/bootstrap.sh"
 bash "$tmp/bootstrap.sh"
 [[ -f "$tmp/bootstrap-started" ]]
 rm "$tmp/bootstrap-started"
-printf 'Archive modifiée' >> "$tmp/assets/validahdah-install.tar.gz"
+printf 'Archive modifiée' >> "$tmp/assets/vali-install.tar.gz"
 if bash "$tmp/bootstrap.sh"; then
  echo "Le lanceur devait refuser l'archive modifiée"; exit 1
 fi

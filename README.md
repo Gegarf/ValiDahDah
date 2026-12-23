@@ -1,15 +1,15 @@
 <div align="center">
 
-# ValiDahDah
+# Vali
 
 **Portail privé de relecture et de validation PDF**
 
-[![Version](https://img.shields.io/badge/version-0.9.2-a1732c?style=flat-square)](https://github.com/Gegarf/ValiDahDah/releases/latest)
+[![Version](https://img.shields.io/badge/version-0.9.2-a1732c?style=flat-square)](https://github.com/Gegarf/Vali/releases/latest)
 ![Plateforme](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-020202?style=flat-square)
 ![Architecture](https://img.shields.io/badge/Go%20%2B%20SQLite-autonome-020202?style=flat-square)
 ![Docker](https://img.shields.io/badge/Docker-Compose-020202?style=flat-square)
 
-[Installation](#installation) · [Maintenance](#maintenance) · [Dernière version stable](https://github.com/Gegarf/ValiDahDah/releases/latest) · [Changelog](CHANGELOG.md)
+[Installation](#installation) · [Maintenance](#maintenance) · [Dernière version stable](https://github.com/Gegarf/Vali/releases/latest) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -17,7 +17,7 @@
 
 ## Fonctionnement
 
-ValiDahDah centralise les échanges entre un studio et ses clients, du partage des documents à la validation définitive.
+Vali centralise les échanges entre un studio et ses clients, du partage des documents à la validation définitive.
 
 | Studio | Client |
 | --- | --- |
@@ -40,17 +40,17 @@ Serveur Linux x86-64 ou ARM64. Le binaire autonome embarque l’interface et SQL
 | --- | --- |
 | Service systemd et binaire autonome. | Conteneur exécuté sans privilèges root. |
 | Mise à jour depuis les paramètres du portail. | Mise à jour en récupérant la dernière image publiée. |
-| Données dans `/var/lib/validahdah-go`. | Données dans un volume persistant Docker. |
+| Données dans `/var/lib/vali-go`. | Données dans un volume persistant Docker. |
 
 ### Installation native (systemd)
 
 ```bash
-curl -fsSL https://github.com/Gegarf/ValiDahDah/releases/latest/download/validahdah-install.sh | bash
+curl -fsSL https://github.com/Gegarf/Vali/releases/latest/download/vali-install.sh | bash
 ```
 
 ### Installation Docker Compose
 
-Récupérez le fichier [compose.yaml](compose.yaml) ([télécharger depuis la dernière release stable](https://github.com/Gegarf/ValiDahDah/releases/latest/download/compose.yaml)). L'image `ghcr.io/gegarf/validahdah:latest` est disponible pour Linux amd64 et arm64.
+Récupérez le fichier [compose.yaml](compose.yaml) ([télécharger depuis la dernière release stable](https://github.com/Gegarf/Vali/releases/latest/download/compose.yaml)). L'image `ghcr.io/gegarf/vali:latest` est disponible pour Linux amd64 et arm64.
 
 Lancez directement le service depuis le dossier contenant `compose.yaml`.
 
@@ -70,7 +70,7 @@ Les variables suivantes sont facultatives. Vous pouvez les renseigner dans un fi
 | `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v0.9.2` |
 | `ADMIN_PASSWORD` | Vide | Initialisation du mot de passe à la première visite |
 
-Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Les journaux du conteneur sont limités à trois fichiers de 10 Mo. Lors de la première publication, rendez le paquet `validahdah` public dans les paramètres GitHub Packages pour permettre le téléchargement direct de l'image.
+Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Les journaux du conteneur sont limités à trois fichiers de 10 Mo. Lors de la première publication, rendez le paquet `vali` public dans les paramètres GitHub Packages pour permettre le téléchargement direct de l'image.
 
 ### Configurer le portail
 
@@ -104,22 +104,22 @@ Les copies techniques sont créées avant les mises à jour et contiennent SQLit
 Pour restaurer une copie vérifiée sur le serveur, utilisez la commande suivante.
 
 ```bash
-sudo /usr/local/lib/validahdah-go/restore.sh
+sudo /usr/local/lib/vali-go/restore.sh
 ```
 
 #### Emplacements et service
 
 | Emplacement | Contenu |
 | --- | --- |
-| `/etc/validahdah-go/app.env` | Configuration serveur privée |
-| `/var/lib/validahdah-go` | SQLite, PDF, SMTP et clé privée de partage |
-| `/opt/validahdah-go/current` | Binaire actif |
-| `/var/backups/validahdah-go` | Copies techniques |
+| `/etc/vali-go/app.env` | Configuration serveur privée |
+| `/var/lib/vali-go` | SQLite, PDF, SMTP et clé privée de partage |
+| `/opt/vali-go/current` | Binaire actif |
+| `/var/backups/vali-go` | Copies techniques |
 
 Consultez l’état du service à l’aide de la commande suivante.
 
 ```bash
-sudo systemctl status validahdah-go
+sudo systemctl status vali-go
 ```
 
 ### Docker Compose
