@@ -370,7 +370,7 @@ function changeIdentity() {
           studioName,
           'required maxlength="160"',
         ) +
-        '<div class="identity-current"><small>Logo actuel</small><img class="studio-logo" src="/logo" alt="Logo actuel"></div><label>Nouveau logo (PNG ou JPEG, 700 Ko maximum)<input type="file" name="logo" accept="image/png,image/jpeg"></label><label class="check"><input type="checkbox" name="reset">Rétablir le logo par défaut</label>',
+        '<div class="identity-current"><small>Logo actuel</small><img class="studio-logo" src="/logo" alt="Logo actuel"></div><label>Nouveau logo (PNG ou JPEG, 700 Ko maximum)<input type="file" name="logo" accept="image/png,image/jpeg"></label><label class="check"><input type="checkbox" name="reset">Rétablir le logo Vali</label>',
     ),
     async (data) => {
       const file = data.get("logo");

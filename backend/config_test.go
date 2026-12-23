@@ -32,6 +32,7 @@ func TestProjectLinksWithAutomaticPublicURL(t *testing.T) {
 	cfg := Config{DataDir: t.TempDir()}
 	db := initDB(cfg)
 	defer db.Close()
+	run(db, "INSERT INTO settings VALUES('portal_name','Portail test'),('studio_name','Organisation test')")
 	a := &App{cfg: cfg, db: db}
 	h := a.handler()
 	login := httptest.NewRecorder()

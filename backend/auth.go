@@ -184,7 +184,7 @@ func (a *App) setupAdmin(w http.ResponseWriter, r *http.Request) any {
 		if n != 1 {
 			fail(409, "Le compte administrateur est déjà configuré.")
 		}
-		audit(q, nil, studioName(q), "Mot de passe administrateur initialisé", "")
+		audit(q, nil, "Administration", "Mot de passe administrateur initialisé", "")
 		return nil
 	})
 	return a.issueSession(w, r, Session{Role: "admin", Name: studioName(a.db)}, unix()+604800).public()

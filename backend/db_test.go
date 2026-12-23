@@ -22,7 +22,7 @@ func TestInitialSchemaAndRejectOldDatabase(t *testing.T) {
 	old := openDB(path)
 	run(old, "CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 	run(old, "INSERT INTO settings VALUES('test','ancienne donnée')")
-	run(old, fmt.Sprintf("PRAGMA user_version=%d", schemaVersion-1))
+	run(old, fmt.Sprintf("PRAGMA user_version=%d", 11))
 	old.Close()
 	refused := func() (refused bool) {
 		defer func() { refused = recover() != nil }()
@@ -96,6 +96,39 @@ func TestInitialPasswordSetup(t *testing.T) {
 	}
 	request("POST", "/api/setup", `{"password":"Autre-Secret-2026","confirm_password":"Autre-Secret-2026"}`, 409)
 	request("GET", "/api/session", "", 200)
+	settings := request("GET", "/api/settings", "", 200)
+	if settings["portal_name"] != "" || settings["studio_name"] != "" {
+		t.Fatal("identité préconfigurée")
+	}
+	request("POST", "/api/projects", `{"name":"Projet","email":"a@example.com"}`, 409)
+	request("PATCH", "/api/settings/identity", `{"portal_name":"", "studio_name":"Organisation"}`, 400)
+	request("PATCH", "/api/settings/identity", `{"portal_name":"Relecture", "studio_name":"Organisation"}`, 200)
+	settings = request("GET", "/api/settings", "", 200)
+	if settings["portal_name"] != "Relecture" || settings["studio_name"] != "Organisation" {
+		t.Fatal("identité non enregistrée")
+	}
 	request("POST", "/api/login", `{"password":"Autre-Secret-2026"}`, 401)
 	request("POST", "/api/login", `{"password":"Nouveau-Secret-2026"}`, 200)
+}
+
+func TestVersionedMigrations(t *testing.T) {
+	db := initDB(Config{DataDir: t.TempDir(), AdminPassword: "Mot-de-passe-Test-2026"})
+	defer db.Close()
+	if databaseVersion(db) != 1 || databaseApplicationID(db) != applicationID {
+		t.Fatal("schéma initial non identifié")
+	}
+	run(db, "INSERT INTO settings VALUES('portal_name','Portail test')")
+	scripts := append(append([]string{}, schemaMigrations...), "ALTER TABLE projects ADD COLUMN reference TEXT NOT NULL DEFAULT ''", "SQL incorrect")
+	failed := func() (failed bool) {
+		defer func() { failed = recover() != nil }()
+		transact(db, func(q Store) any { applyMigrations(q, 1, scripts); return nil })
+		return false
+	}()
+	if !failed || databaseVersion(db) != 1 || first(db, "SELECT 1 FROM pragma_table_info('projects') WHERE name='reference'") != nil {
+		t.Fatal("migration partielle après échec")
+	}
+	transact(db, func(q Store) any { applyMigrations(q, 1, scripts[:2]); return nil })
+	if databaseVersion(db) != 2 || first(db, "SELECT 1 FROM pragma_table_info('projects') WHERE name='reference'") == nil || portalName(db) != "Portail test" {
+		t.Fatal("migration ou conservation des données incorrecte")
+	}
 }

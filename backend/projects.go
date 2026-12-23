@@ -75,6 +75,9 @@ func (a *App) registerProjects(m *http.ServeMux) {
 }
 func (a *App) createProject(w http.ResponseWriter, r *http.Request) any {
 	s, b := a.admin(r, true), body(w, r)
+	if portalName(a.db) == "" || studioName(a.db) == "" {
+		fail(409, "Configurez d’abord l’identité du portail.")
+	}
 	name, mail := clean(b["name"], 160), email(b["email"])
 	return transact(a.db, func(q Store) any {
 		p := insert(q, "INSERT INTO projects(name,email,created_at) VALUES(?,?,?)", name, mail, now())

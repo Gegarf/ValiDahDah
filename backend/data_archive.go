@@ -175,9 +175,10 @@ func extractDataArchive(path, temp string) (err error) {
 	if _, ok := entries[databaseName]; !ok {
 		return fmt.Errorf("base SQLite absente")
 	}
-	db := openExistingDB(temp)
+	db := openDB(filepath.Join(temp, databaseName))
 	defer db.Close()
 	run(db, "PRAGMA trusted_schema=OFF")
+	migrateSchema(db)
 	if one(db, "PRAGMA integrity_check")["integrity_check"] != "ok" || len(list(db, "PRAGMA foreign_key_check")) != 0 {
 		return fmt.Errorf("intégrité SQLite invalide")
 	}

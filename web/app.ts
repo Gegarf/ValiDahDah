@@ -27,6 +27,9 @@ import {
   icon,
   es,
   studioName,
+  setPortalName,
+  setStudioName,
+  field,
   isAdmin,
   previewProject,
   previewing,
@@ -34,7 +37,7 @@ import {
   state,
   toast,
 } from "./core";
-import type { Auth, Created, Project } from "./types";
+import type { Auth, Created, Project, Settings } from "./types";
 import {
   canWrite,
   clearComposer,
@@ -72,7 +75,7 @@ function loginPage(initial = false) {
       '<div class="login"><div class="login-left">' +
       brand() +
       '<section class="login-form"><div class="eyebrow">Votre espace projet</div><h1>Accès au projet</h1><p>Votre lien a été révoqué ou votre session est terminée. Ouvrez votre lien privé reçu par e-mail ou demandez-en un nouveau à ' +
-      es(studioName) +
+      es(studioName || "l’administrateur du portail") +
       ".</p></section></div></div>";
     return;
   }
@@ -84,7 +87,9 @@ function loginPage(initial = false) {
     "</div><h1>" +
     (initial
       ? "Configurer le portail."
-      : "Bienvenue à " + es(studioName) + ".") +
+      : studioName
+        ? "Bienvenue à " + es(studioName) + "."
+        : "Connexion au portail.") +
     "</h1><p>" +
     (initial
       ? "Choisissez votre mot de passe administrateur (12 caractères minimum)."
@@ -96,9 +101,9 @@ function loginPage(initial = false) {
     '<div class="error"></div><button class="btn primary" type="submit">' +
     (initial ? "Initialiser le portail " : "Accéder ") +
     icon("chevron") +
-    "</button></form></section><small>© " +
-    es(studioName) +
-    ' · Accès réservé</small></div><aside class="login-art"><div class="geometry"></div><div class="art-block"><div class="eyebrow" style="color:#a1732c;margin-bottom:16px">Relecture de projet</div><h2>Chaque détail compte.</h2><p>Un espace dédié aux échanges autour de vos documents, de l’esquisse à la réception.</p></div></aside></div>';
+    "</button></form></section><small>" +
+    (studioName ? "© " + es(studioName) + " · " : "") +
+    'Accès réservé</small></div><aside class="login-art"><div class="geometry"></div><div class="art-block"><div class="eyebrow" style="color:#a1732c;margin-bottom:16px">Relecture de projet</div><h2>Chaque détail compte.</h2><p>Un espace dédié aux échanges autour de vos documents, de l’esquisse à la réception.</p></div></aside></div>';
   $("#loginForm").onsubmit = async (e) => {
     e.preventDefault();
     let form = e.target as HTMLFormElement,
@@ -122,6 +127,52 @@ function loginPage(initial = false) {
   };
 }
 
+function identitySetupPage() {
+  state.view = "setup-identity";
+  app.innerHTML =
+    '<div class="login"><div class="login-left">' +
+    brand() +
+    '<section class="login-form"><div class="eyebrow">Configuration initiale</div>' +
+    "<h1>Personnalisez votre portail.</h1><p>Choisissez le nom affiché du portail et celui de votre organisation.</p>" +
+    '<form class="form" id="loginForm">' +
+    field(
+      "portal_name",
+      "Nom du portail",
+      "",
+      'required maxlength="80" autocomplete="off"',
+    ) +
+    field(
+      "studio_name",
+      "Nom de l’organisation",
+      "",
+      'required maxlength="160" autocomplete="organization"',
+    ) +
+    '<div class="error"></div><button class="btn primary" type="submit">Terminer la configuration ' +
+    icon("chevron") +
+    '</button></form></section><small>Accès réservé</small></div><aside class="login-art"><div class="geometry"></div><div class="art-block"><h2>Chaque détail compte.</h2><p>Un portail de relecture à votre image.</p></div></aside></div>';
+  $("#loginForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target as HTMLFormElement;
+    const button = form.querySelector("button")!;
+    button.disabled = true;
+    try {
+      await api(
+        "/settings/identity",
+        "PATCH",
+        Object.fromEntries(new FormData(form)),
+      );
+      await start();
+    } catch (e) {
+      if ((e as { status?: number }).status === 401) {
+        endSession();
+        return;
+      }
+      form.querySelector(".error")!.textContent = (e as Error).message;
+      button.disabled = false;
+    }
+  };
+}
+
 async function start() {
   if (clientPage()) {
     if (
@@ -141,6 +192,14 @@ async function start() {
       await openDoc(doc);
     else renderProject();
   } else if (isAdmin()) {
+    const identity = await api<Settings>("/settings");
+    setPortalName(identity.portal_name);
+    setStudioName(identity.studio_name);
+    if (!identity.portal_name || !identity.studio_name) {
+      identitySetupPage();
+      return;
+    }
+    document.title = identity.portal_name + " — " + identity.studio_name;
     await dashboard();
     void refreshReviewAlerts();
   } else {
@@ -415,7 +474,7 @@ window.addEventListener("resize", () => {
 
 let refreshing = false;
 setInterval(async () => {
-  if (refreshing || !state.auth) return;
+  if (refreshing || !state.auth || state.view === "setup-identity") return;
   refreshing = true;
   const session = state.auth;
   try {

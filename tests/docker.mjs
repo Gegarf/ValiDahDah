@@ -65,6 +65,10 @@ try {
   assert.equal((await api("/setup")).required, true);
   await api("/setup", "POST", { password, confirm_password: password });
   await api("/login", "POST", { password });
+  await api("/settings/identity", "PATCH", {
+    portal_name: "Portail Docker",
+    studio_name: "Organisation Docker",
+  });
   const settings = await api("/settings");
   assert.equal(settings.version, version);
   assert.equal(settings.public_url, base);

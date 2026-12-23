@@ -12,22 +12,18 @@ import (
 	"unicode"
 )
 
-const defaultPortalName = "Vali"
-
 func portalName(q Store) string {
 	if row := first(q, "SELECT value FROM settings WHERE key='portal_name'"); row != nil && str(row["value"]) != "" {
 		return str(row["value"])
 	}
-	return defaultPortalName
+	return ""
 }
-
-const defaultStudioName = "DahDah Studio"
 
 func studioName(q Store) string {
 	if row := first(q, "SELECT value FROM settings WHERE key='studio_name'"); row != nil {
 		return str(row["value"])
 	}
-	return defaultStudioName
+	return ""
 }
 
 func (a *App) registerSettings(m *http.ServeMux) {
@@ -64,6 +60,9 @@ func (a *App) registerSettings(m *http.ServeMux) {
 					run(q, "INSERT INTO settings VALUES('logo',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", str(logo))
 				}
 			}
+			if s.Name == "" {
+				s.Name = name
+			}
 			audit(q, nil, s.Name, "Identité du portail modifiée", portal+" — "+name)
 			return ok()
 		})
@@ -76,7 +75,7 @@ func (a *App) registerSettings(m *http.ServeMux) {
 		}()
 		w.Header().Set("Cache-Control", "no-store")
 		if row == nil {
-			http.Redirect(w, r, "/assets/dahdahstudio_logo.png", http.StatusTemporaryRedirect)
+			http.Redirect(w, r, "/assets/vali_logo.png", http.StatusTemporaryRedirect)
 			return
 		}
 		raw, err := base64.StdEncoding.DecodeString(str(row["value"]))

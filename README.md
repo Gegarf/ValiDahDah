@@ -4,7 +4,7 @@
 
 **Portail privé de relecture et de validation PDF**
 
-[![Version](https://img.shields.io/badge/version-0.9.3-a1732c?style=flat-square)](https://github.com/Gegarf/Vali/releases/latest)
+[![Version](https://img.shields.io/badge/version-1.0.0-a1732c?style=flat-square)](https://github.com/Gegarf/Vali/releases/latest)
 ![Plateforme](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-020202?style=flat-square)
 ![Architecture](https://img.shields.io/badge/Go%20%2B%20SQLite-autonome-020202?style=flat-square)
 ![Docker](https://img.shields.io/badge/Docker-Compose-020202?style=flat-square)
@@ -53,7 +53,7 @@ Les variables suivantes sont facultatives. Vous pouvez les renseigner dans un fi
 | Variable | Défaut | Usage |
 | --- | --- | --- |
 | `PUBLIC_URL` | Adresse visitée | Adresse publique HTTPS pour les liens clients et les envois d’e-mails |
-| `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v0.9.3` |
+| `IMAGE_TAG` | `latest` | Version stable à récupérer, par exemple `v1.0.0` |
 | `ADMIN_PASSWORD` | Vide | Initialisation du mot de passe à la première visite |
 
 Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de partage lors des mises à jour. Les journaux du conteneur sont limités à trois fichiers de 10 Mo. Lors de la première publication, rendez le paquet `vali` public dans les paramètres GitHub Packages pour permettre le téléchargement direct de l'image.
@@ -68,12 +68,13 @@ Le volume `data` conserve SQLite, les PDF, les réglages SMTP et les clés de pa
 1. Pour le partage client et les e-mails, configurez l’adresse publique HTTPS (`PUBLIC_URL` en Docker).
 2. Configurez le proxy inverse vers le service. Le port 8088 est publié uniquement sur la boucle locale du serveur.
 3. Ouvrez immédiatement le portail pour initialiser le mot de passe administrateur.
-4. Configurez l’identité et le SMTP dans **Paramètres**.
+4. Renseignez le nom du portail et le nom de votre organisation lors de la configuration initiale.
+5. Configurez le SMTP et personnalisez éventuellement le logo dans **Paramètres**.
 
 > [!IMPORTANT]
 > Le proxy doit autoriser les téléversements d’au moins 51 Mio (davantage pour l’import d’une archive complète) et masquer les chemins privés `/r/` dans ses journaux.
 
-Pour une première installation, utilisez un dossier de données neuf. La version 0.9.3 utilise le schéma SQLite 11. Les bases incompatibles sont refusées sans modification.
+Pour une première installation, utilisez un dossier de données neuf. La version 1.0.0 inaugure le schéma SQLite 1. Les bases et archives des prototypes précédents sont incompatibles et refusées sans modification. Les versions suivantes appliquent automatiquement les migrations numérotées, dans une transaction.
 
 ## Maintenance
 
@@ -108,6 +109,8 @@ npm start
 ```
 
 La commande `npm run check` exécute la compilation et les tests.
+
+Les migrations SQLite sont dans `backend/migrations/`. Le fichier `001_initial.sql` est immuable après la première mise en production. Ajouter les évolutions additives dans des fichiers successifs `002_description.sql`, `003_description.sql`, etc., sans transaction explicite ni modification du numéro de schéma dans le SQL. Le moteur applique les migrations manquantes au démarrage ou à l’import d’une archive compatible.
 
 ---
 

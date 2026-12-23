@@ -1,5 +1,10 @@
 # Historique
 
+## 1.0.0 — Première version stable
+
+- Schéma SQLite initial 1 et migrations numérotées transactionnelles. Les bases prototypes sont refusées.
+- Configuration obligatoire du nom du portail et de l’organisation après initialisation du mot de passe, avec logo Vali neutre.
+
 ## 0.9.3 — Déploiement Docker et gestion des données
 
 - Déploiement exclusivement via Docker Compose, port local 127.0.0.1:8088.

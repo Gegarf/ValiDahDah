@@ -83,6 +83,28 @@ try {
       await page
         .getByRole("button", { name: "Initialiser le portail" })
         .click();
+      await page
+        .getByRole("heading", { name: "Personnalisez votre portail." })
+        .waitFor();
+      await page.reload();
+      await page
+        .getByRole("heading", { name: "Personnalisez votre portail." })
+        .waitFor();
+      assert.equal(
+        await page.locator("input[name=portal_name]").inputValue(),
+        "",
+      );
+      assert.equal(
+        await page.locator("input[name=studio_name]").inputValue(),
+        "",
+      );
+      await page.locator("input[name=portal_name]").fill("Portail initial");
+      await page
+        .locator("input[name=studio_name]")
+        .fill("Organisation initiale");
+      await page
+        .getByRole("button", { name: "Terminer la configuration" })
+        .click();
       await page.getByRole("heading", { name: "Vos projets" }).waitFor();
       await page.reload();
       await page.getByRole("heading", { name: "Vos projets" }).waitFor();
@@ -99,6 +121,21 @@ try {
       }),
     });
     assert.equal(response.status, 200);
+    const cookie = response.headers.get("set-cookie").split(";")[0];
+    const session = await response.json();
+    const identity = await fetch(base + "/api/settings/identity", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookie,
+        "X-CSRF-Token": session.csrf,
+      },
+      body: JSON.stringify({
+        portal_name: "Portail initial",
+        studio_name: "Organisation initiale",
+      }),
+    });
+    assert.equal(identity.status, 200);
   }
   assert.equal(
     (await (await fetch(base + "/api/setup")).json()).required,

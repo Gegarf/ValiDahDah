@@ -25,11 +25,9 @@ function $(s: string): HTMLElement {
 const app = $("#app"),
   dialog = $("#dialog");
 
-const defaultPortalName = "Vali";
-
 let portalName =
   document.querySelector<HTMLMetaElement>('meta[name="portal-name"]')
-    ?.content || defaultPortalName;
+    ?.content || "";
 
 let studioName =
   document.querySelector<HTMLMetaElement>('meta[name="studio-name"]')
@@ -159,10 +157,6 @@ function btn(action: string, label: string, ic = "", cls = "", extra = "") {
 }
 
 function brand(home = false) {
-  const name =
-    portalName === defaultPortalName
-      ? "Vali<span>DahDah</span>"
-      : es(portalName);
   return (
     (home
       ? '<a class="brand" href="' +
@@ -172,10 +166,13 @@ function brand(home = false) {
         '" title="Retour à l’accueil" aria-label="Retour à l’accueil">'
       : '<div class="brand">') +
     '<img src="/logo" class="studio-logo" alt="' +
-    es(studioName) +
-    '"><span class="brand-name">' +
-    name +
-    '<span class="brand-sub">Espace de validation</span></span>' +
+    es(studioName || "Vali") +
+    '">' +
+    (portalName
+      ? '<span class="brand-name">' +
+        es(portalName) +
+        '<span class="brand-sub">Espace de validation</span></span>'
+      : "") +
     (home ? "</a>" : "</div>")
   );
 }

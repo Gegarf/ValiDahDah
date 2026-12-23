@@ -6,7 +6,8 @@
 !backend/
 backend/**
 !backend/*.go
-!backend/schema.sql
+!backend/migrations/
+!backend/migrations/*.sql
 !package.json
 !package-lock.json
 !web/

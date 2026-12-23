@@ -5,9 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	_ "embed"
 	"encoding/hex"
-	"fmt"
 	"math"
 	"net/mail"
 	"os"
@@ -21,11 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-//go:embed schema.sql
-var schema string
-
 const databaseName = "vali-go.sqlite3"
-const schemaVersion = 11
 
 type Row map[string]any
 
@@ -213,7 +207,7 @@ func openExistingDB(dataDir string) *sql.DB {
 	_, err := os.Stat(path)
 	must(err)
 	db := openDB(path)
-	if num(one(db, "PRAGMA user_version")["user_version"]) != schemaVersion {
+	if databaseVersion(db) != schemaVersion || databaseApplicationID(db) != applicationID {
 		db.Close()
 		panic("Base incompatible : utilisez un nouveau dossier DATA_DIR ou une sauvegarde de la version actuelle.")
 	}
@@ -231,7 +225,7 @@ func openDB(path string) *sql.DB {
 	return db
 }
 func initDB(c Config) *sql.DB {
-	must(os.MkdirAll(filepath.Join(c.DataDir, "pdf"), 0700))
+	must(os.MkdirAll(c.DataDir, 0700))
 	db := openDB(filepath.Join(c.DataDir, databaseName))
 	defer func() {
 		if e := recover(); e != nil {
@@ -239,28 +233,21 @@ func initDB(c Config) *sql.DB {
 			panic(e)
 		}
 	}()
-	v := num(one(db, "PRAGMA user_version")["user_version"])
-	if v == 0 && first(db, "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1") == nil {
+	v := databaseVersion(db)
+	if v == 0 && databaseApplicationID(db) == 0 && first(db, "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1") == nil {
 		hash := ""
 		if c.AdminPassword != "" {
 			hash = hashPassword(c.AdminPassword)
 		}
-		run(db, "PRAGMA journal_mode=WAL")
-		transact(db, func(q Store) any {
-			run(q, schema)
-			run(q, "INSERT INTO settings(key,value) VALUES('admin_hash',?)", hash)
-			run(q, fmt.Sprintf("PRAGMA user_version=%d", schemaVersion))
-			return nil
-		})
+		initializeSchema(db, hash)
 	} else {
-		if v != schemaVersion {
-			panic("Base incompatible : utilisez un nouveau dossier DATA_DIR. Les anciennes données sont conservées.")
-		}
+		migrateSchema(db)
 		existing := first(db, "SELECT value FROM settings WHERE key='admin_hash'")
 		if existing == nil || (str(existing["value"]) != "" && !hashFormat.MatchString(str(existing["value"]))) {
 			panic("Mot de passe administrateur absent ou invalide dans la base.")
 		}
-		run(db, "PRAGMA journal_mode=WAL")
 	}
+	run(db, "PRAGMA journal_mode=WAL")
+	must(os.MkdirAll(filepath.Join(c.DataDir, "pdf"), 0700))
 	return db
 }

@@ -12,7 +12,8 @@ ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY backend/*.go backend/schema.sql backend/
+COPY backend/*.go backend/
+COPY backend/migrations/ backend/migrations/
 COPY --from=web /src/backend/dist/web backend/dist/web
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -buildvcs=false -trimpath -ldflags="-s -w" -o /out/vali ./backend
 

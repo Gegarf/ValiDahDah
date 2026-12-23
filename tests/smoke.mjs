@@ -290,7 +290,7 @@ async function run() {
   );
   otherP.link = otherAccess.link;
   await other.redeem(otherP.link);
-  assert.equal((await admin.call("/settings")).portal_name, "Vali");
+  assert.equal((await admin.call("/settings")).portal_name, "Portail initial");
   await guest.call(
     "/settings/identity",
     "PATCH",
@@ -307,9 +307,12 @@ async function run() {
     },
     400,
   );
-  assert.equal((await admin.call("/settings")).portal_name, "Vali");
-  assert.equal((await admin.call("/settings")).studio_name, "DahDah Studio");
-  const logo = await fs.readFile("web/public/assets/dahdahstudio_logo.png");
+  assert.equal((await admin.call("/settings")).portal_name, "Portail initial");
+  assert.equal(
+    (await admin.call("/settings")).studio_name,
+    "Organisation initiale",
+  );
+  const logo = await fs.readFile("web/public/assets/vali_logo.png");
   await admin.call("/settings/identity", "PATCH", {
     portal_name: "Portail test",
     studio_name: "Organisation test",
@@ -329,38 +332,38 @@ async function run() {
     /Organisation test/,
   );
   await admin.call("/settings/identity", "PATCH", {
-    portal_name: "Vali",
-    studio_name: "DahDah Studio",
+    portal_name: "Portail initial",
+    studio_name: "Organisation initiale",
     logo: "",
   });
   await guest.call(
     "/settings/identity",
     "PATCH",
-    { portal_name: "Interdit", studio_name: "DahDah Studio" },
+    { portal_name: "Interdit", studio_name: "Organisation initiale" },
     403,
   );
   await anonymous.call(
     "/settings/identity",
     "PATCH",
-    { portal_name: "Interdit", studio_name: "DahDah Studio" },
+    { portal_name: "Interdit", studio_name: "Organisation initiale" },
     401,
   );
   await admin.call(
     "/settings/identity",
     "PATCH",
-    { portal_name: "   ", studio_name: "DahDah Studio" },
+    { portal_name: "   ", studio_name: "Organisation initiale" },
     400,
   );
   await admin.call(
     "/settings/identity",
     "PATCH",
-    { portal_name: "Nom\ninterdit", studio_name: "DahDah Studio" },
+    { portal_name: "Nom\ninterdit", studio_name: "Organisation initiale" },
     400,
   );
   const customName = "Studio & Plans <2026>";
   await admin.call("/settings/identity", "PATCH", {
     portal_name: customName,
-    studio_name: "DahDah Studio",
+    studio_name: "Organisation initiale",
   });
   assert.equal((await admin.call("/settings")).portal_name, customName);
   const loginHTML = await fetch(BASE + "/projet").then((r) => r.text());
@@ -477,8 +480,8 @@ async function run() {
   assert.equal((await impostor.call("/documents/" + d.id)).comments[1].mine, 0);
   assert.notEqual(updated.version, afterApproval.version);
   await admin.call("/settings/identity", "PATCH", {
-    portal_name: "Vali",
-    studio_name: "DahDah Studio",
+    portal_name: "Portail initial",
+    studio_name: "Organisation initiale",
   });
   await admin.call(
     submit,
